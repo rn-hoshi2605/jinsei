@@ -1,0 +1,50 @@
+# main への push で、テスト → Service Worker のキャッシュ版の更新 → GitHub Pages へのデプロイを自動で行う。
+# 保存データ（IndexedDB）には触れない。sw.js は古いキャッシュ（jinsei-*）だけを削除する。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit and acceptance tests
+        run: npm test
+      - name: Update Service Worker cache version
+        run: node tools/build_sw.mjs
+      - name: Assemble site
+        run: |
+          mkdir _site
+          cp -r index.html styles.css manifest.webmanifest sw.js .nojekyll icons src _site/
+          grep -q "const VERSION = '[0-9a-f]\{12\}'" _site/sw.js
+          ls -R _site | head -50
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

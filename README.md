@@ -16,13 +16,17 @@ npm run serve
 
 ブラウザで http://localhost:8000/ を開く。ビルドの手順はない。
 
-## GitHub Pages で公開
+## 公開とアップデート（GitHub Pages）
 
-1. このフォルダの中身をリポジトリに置く（ルートでも `/docs` 以外のサブフォルダでもよい）。
-2. リポジトリの Settings → Pages で、公開するブランチとフォルダを選ぶ。
-3. `https://<user>.github.io/<repo>/` で開ける。パスはすべて相対パスなので、サブパスで動く。
+`main` ブランチに push すると、GitHub Actions（`.github/workflows/deploy.yml`）が次の順に処理する。
 
-ファイルを変更したら `npm run build:sw` を実行して、Service Worker のキャッシュの版を更新すること。これをしないと、利用者の端末に古いファイルが残る。
+1. `npm test` を実行する。失敗したら公開しない。
+2. `tools/build_sw.mjs` で Service Worker のキャッシュ版（ファイル内容のハッシュ）を更新する。
+3. アプリ本体（`index.html`、`styles.css`、`manifest.webmanifest`、`sw.js`、`icons/`、`src/`）だけを GitHub Pages に公開する。
+
+初回だけ、リポジトリの Settings → Pages で Source を「GitHub Actions」にする。
+
+利用者の端末では、次に開いたときに新しい Service Worker が入り、古いファイルのキャッシュだけを削除する。保存データ（IndexedDB）は削除しない。保存形式を変えるときは、`src/engine/save.js` の `SAVE_VERSION` を上げ、`MIGRATIONS` に旧版からの変換を追加すること。
 
 ## テスト
 
@@ -56,5 +60,7 @@ npm run test:e2e   # 画面の受け入れテスト（Playwright と Chromium �
 - 保存形式の版は1。旧版からの変換は `src/engine/save.js` の `MIGRATIONS` に追加する
 
 ## データの出典
+
+詳しくは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 United Nations, Department of Economic and Social Affairs, Population Division (2024). *World Population Prospects 2024*（CC BY 3.0 IGO）。詳しくは [docs/DATA.md](docs/DATA.md)。所得・物価の係数はゲーム用の近似値。職業・金額・確率はゲーム用の架空値。
