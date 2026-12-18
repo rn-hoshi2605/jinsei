@@ -1,0 +1,238 @@
+country_code,name,area_name,reg_name,income_group,births
+108,Burundi,Africa,Eastern Africa,low,460.882
+174,Comoros,Africa,Eastern Africa,lower_middle,24.366
+262,Djibouti,Africa,Eastern Africa,lower_middle,23.946
+232,Eritrea,Africa,Eastern Africa,low,99.058
+231,Ethiopia,Africa,Eastern Africa,low,4105.685
+404,Kenya,Africa,Eastern Africa,lower_middle,1499.998
+450,Madagascar,Africa,Eastern Africa,low,1001.244
+454,Malawi,Africa,Eastern Africa,low,662.289
+480,Mauritius,Africa,Eastern Africa,upper_middle,11.804
+175,Mayotte,Africa,Eastern Africa,high,11.186
+508,Mozambique,Africa,Eastern Africa,low,1260.855
+638,Reunion,Africa,Eastern Africa,high,12.003
+646,Rwanda,Africa,Eastern Africa,low,395.578
+690,Seychelles,Africa,Eastern Africa,high,1.744
+706,Somalia,Africa,Eastern Africa,low,788.763
+728,South Sudan,Africa,Eastern Africa,low,328.308
+800,Uganda,Africa,Eastern Africa,low,1712.75
+834,United Republic of Tanzania,Africa,Eastern Africa,lower_middle,2346.391
+894,Zambia,Africa,Eastern Africa,lower_middle,685.565
+716,Zimbabwe,Africa,Eastern Africa,lower_middle,496.917
+24,Angola,Africa,Middle Africa,lower_middle,1381.37
+120,Cameroon,Africa,Middle Africa,lower_middle,957.392
+140,Central African Republic,Africa,Middle Africa,low,238.858
+148,Chad,Africa,Middle Africa,low,819.054
+178,Congo,Africa,Middle Africa,lower_middle,189.365
+180,Democratic Republic of the Congo,Africa,Middle Africa,low,4369.683
+226,Equatorial Guinea,Africa,Middle Africa,upper_middle,54.694
+266,Gabon,Africa,Middle Africa,upper_middle,68.745
+678,Sao Tome and Principe,Africa,Middle Africa,lower_middle,6.507
+12,Algeria,Africa,Northern Africa,lower_middle,905.981
+818,Egypt,Africa,Northern Africa,lower_middle,2405.717
+434,Libya,Africa,Northern Africa,upper_middle,124.371
+504,Morocco,Africa,Northern Africa,lower_middle,629.832
+729,Sudan,Africa,Northern Africa,low,1682.049
+788,Tunisia,Africa,Northern Africa,lower_middle,167.729
+732,Western Sahara,Africa,Northern Africa,none,8.987
+72,Botswana,Africa,Southern Africa,upper_middle,61.294
+748,Eswatini,Africa,Southern Africa,lower_middle,29.622
+426,Lesotho,Africa,Southern Africa,lower_middle,55.728
+516,Namibia,Africa,Southern Africa,upper_middle,76.715
+710,South Africa,Africa,Southern Africa,upper_middle,1186.793
+204,Benin,Africa,Western Africa,lower_middle,478.062
+854,Burkina Faso,Africa,Western Africa,low,728.612
+132,Cabo Verde,Africa,Western Africa,lower_middle,6.44
+384,Cote d'Ivoire,Africa,Western Africa,lower_middle,997.001
+270,Gambia,Africa,Western Africa,low,82.092
+288,Ghana,Africa,Western Africa,lower_middle,888.947
+324,Guinea,Africa,Western Africa,lower_middle,487.595
+624,Guinea-Bissau,Africa,Western Africa,low,64.679
+430,Liberia,Africa,Western Africa,low,170.065
+466,Mali,Africa,Western Africa,low,951.445
+478,Mauritania,Africa,Western Africa,lower_middle,172.885
+562,Niger,Africa,Western Africa,low,1095.892
+566,Nigeria,Africa,Western Africa,lower_middle,7509.758
+654,Saint Helena,Africa,Western Africa,none,0.039
+686,Senegal,Africa,Western Africa,lower_middle,531.89
+694,Sierra Leone,Africa,Western Africa,low,258.903
+768,Togo,Africa,Western Africa,low,289.759
+398,Kazakhstan,Asia,Central Asia,upper_middle,409.417
+417,Kyrgyzstan,Asia,Central Asia,lower_middle,150.759
+762,Tajikistan,Asia,Central Asia,lower_middle,271.42
+795,Turkmenistan,Asia,Central Asia,upper_middle,160.1
+860,Uzbekistan,Asia,Central Asia,lower_middle,943.547
+156,China,Asia,Eastern Asia,upper_middle,8899.881
+344,"China, Hong Kong SAR",Asia,Eastern Asia,high,41.294
+446,"China, Macao SAR",Asia,Eastern Asia,high,4.515
+158,"China, Taiwan Province of China",Asia,Eastern Asia,high,132.404
+408,Dem. People's Republic of Korea,Asia,Eastern Asia,low,342.038
+392,Japan,Asia,Eastern Asia,high,749.884
+496,Mongolia,Asia,Eastern Asia,lower_middle,65.019
+410,Republic of Korea,Asia,Eastern Asia,high,236.394
+4,Afghanistan,Asia,Southern Asia,low,1469.029
+50,Bangladesh,Asia,Southern Asia,lower_middle,3489.953
+64,Bhutan,Asia,Southern Asia,lower_middle,9.958
+356,India,Asia,Southern Asia,lower_middle,23219.489
+364,Iran (Islamic Republic of),Asia,Southern Asia,lower_middle,1173.463
+462,Maldives,Asia,Southern Asia,upper_middle,5.795
+524,Nepal,Asia,Southern Asia,lower_middle,574.297
+586,Pakistan,Asia,Southern Asia,lower_middle,6882.058
+144,Sri Lanka,Asia,Southern Asia,lower_middle,324.102
+96,Brunei Darussalam,Asia,South-Eastern Asia,high,6.237
+116,Cambodia,Asia,South-Eastern Asia,lower_middle,361.586
+360,Indonesia,Asia,South-Eastern Asia,upper_middle,4482.359
+418,Lao People's Democratic Republic,Asia,South-Eastern Asia,lower_middle,163.043
+458,Malaysia,Asia,South-Eastern Asia,upper_middle,435.989
+104,Myanmar,Asia,South-Eastern Asia,lower_middle,903.822
+608,Philippines,Asia,South-Eastern Asia,lower_middle,1840.477
+702,Singapore,Asia,South-Eastern Asia,high,47.472
+764,Thailand,Asia,South-Eastern Asia,upper_middle,591.2
+626,Timor-Leste,Asia,South-Eastern Asia,lower_middle,30.561
+704,Viet Nam,Asia,South-Eastern Asia,lower_middle,1387.961
+51,Armenia,Asia,Western Asia,upper_middle,34.668
+31,Azerbaijan,Asia,Western Asia,upper_middle,125.136
+48,Bahrain,Asia,Western Asia,high,19.558
+196,Cyprus,Asia,Western Asia,high,14.524
+268,Georgia,Asia,Western Asia,upper_middle,43.765
+368,Iraq,Asia,Western Asia,upper_middle,1159.682
+376,Israel,Asia,Western Asia,high,172.312
+400,Jordan,Asia,Western Asia,lower_middle,235.776
+414,Kuwait,Asia,Western Asia,high,49.342
+422,Lebanon,Asia,Western Asia,lower_middle,93.205
+512,Oman,Asia,Western Asia,high,85.065
+634,Qatar,Asia,Western Asia,high,29.516
+682,Saudi Arabia,Asia,Western Asia,high,546.038
+275,State of Palestine,Asia,Western Asia,upper_middle,146.384
+760,Syrian Arab Republic,Asia,Western Asia,low,521.601
+792,Turkiye,Asia,Western Asia,upper_middle,1072.014
+784,United Arab Emirates,Asia,Western Asia,high,104.015
+887,Yemen,Asia,Western Asia,low,1386.914
+112,Belarus,Europe,Eastern Europe,upper_middle,65.05
+100,Bulgaria,Europe,Eastern Europe,upper_middle,62.645
+203,Czechia,Europe,Eastern Europe,high,91.845
+348,Hungary,Europe,Eastern Europe,high,85.373
+616,Poland,Europe,Eastern Europe,high,317.916
+498,Republic of Moldova,Europe,Eastern Europe,upper_middle,32.986
+642,Romania,Europe,Eastern Europe,high,183.623
+643,Russian Federation,Europe,Eastern Europe,upper_middle,1297.207
+703,Slovakia,Europe,Eastern Europe,high,52.271
+804,Ukraine,Europe,Eastern Europe,lower_middle,212.231
+208,Denmark,Europe,Northern Europe,high,57.81
+233,Estonia,Europe,Northern Europe,high,11.036
+234,Faroe Islands,Europe,Northern Europe,high,0.69
+246,Finland,Europe,Northern Europe,high,43.556
+831,Guernsey,Europe,Northern Europe,high,0.521
+352,Iceland,Europe,Northern Europe,high,4.347
+372,Ireland,Europe,Northern Europe,high,53.268
+833,Isle of Man,Europe,Northern Europe,high,0.702
+832,Jersey,Europe,Northern Europe,high,0.853
+428,Latvia,Europe,Northern Europe,high,14.25
+440,Lithuania,Europe,Northern Europe,high,21.434
+578,Norway,Europe,Northern Europe,high,51.545
+752,Sweden,Europe,Northern Europe,high,97.915
+826,United Kingdom,Europe,Northern Europe,high,688.388
+8,Albania,Europe,Southern Europe,upper_middle,28.803
+20,Andorra,Europe,Southern Europe,high,0.555
+70,Bosnia and Herzegovina,Europe,Southern Europe,upper_middle,24.569
+191,Croatia,Europe,Southern Europe,high,31.446
+292,Gibraltar,Europe,Southern Europe,high,0.464
+300,Greece,Europe,Southern Europe,high,73.661
+336,Holy See,Europe,Southern Europe,none,
+380,Italy,Europe,Southern Europe,high,384.627
+412,Kosovo (under UNSC res. 1244),Europe,Southern Europe,upper_middle,20.514
+470,Malta,Europe,Southern Europe,high,4.213
+499,Montenegro,Europe,Southern Europe,upper_middle,6.981
+807,North Macedonia,Europe,Southern Europe,upper_middle,16.878
+620,Portugal,Europe,Southern Europe,high,86.646
+674,San Marino,Europe,Southern Europe,high,0.2
+688,Serbia,Europe,Southern Europe,upper_middle,59.84
+705,Slovenia,Europe,Southern Europe,high,17.902
+724,Spain,Europe,Southern Europe,high,336.821
+40,Austria,Europe,Western Europe,high,77.054
+56,Belgium,Europe,Western Europe,high,101.686
+250,France,Europe,Western Europe,high,638.891
+276,Germany,Europe,Western Europe,high,719.249
+438,Liechtenstein,Europe,Western Europe,high,0.371
+442,Luxembourg,Europe,Western Europe,high,6.946
+492,Monaco,Europe,Western Europe,high,0.368
+528,Netherlands,Europe,Western Europe,high,167.842
+756,Switzerland,Europe,Western Europe,high,83.702
+660,Anguilla,Latin America and the Caribbean,Caribbean,none,0.13
+28,Antigua and Barbuda,Latin America and the Caribbean,Caribbean,high,1.106
+533,Aruba,Latin America and the Caribbean,Caribbean,high,1.02
+44,Bahamas,Latin America and the Caribbean,Caribbean,high,4.335
+52,Barbados,Latin America and the Caribbean,Caribbean,high,3.155
+535,"Bonaire, Sint Eustatius and Saba",Latin America and the Caribbean,Caribbean,none,0.28
+92,British Virgin Islands,Latin America and the Caribbean,Caribbean,high,0.325
+136,Cayman Islands,Latin America and the Caribbean,Caribbean,high,0.865
+192,Cuba,Latin America and the Caribbean,Caribbean,upper_middle,95.938
+531,Curacao,Latin America and the Caribbean,Caribbean,high,1.394
+212,Dominica,Latin America and the Caribbean,Caribbean,upper_middle,0.738
+214,Dominican Republic,Latin America and the Caribbean,Caribbean,upper_middle,203.183
+308,Grenada,Latin America and the Caribbean,Caribbean,upper_middle,1.371
+312,Guadeloupe,Latin America and the Caribbean,Caribbean,none,4.233
+332,Haiti,Latin America and the Caribbean,Caribbean,lower_middle,258.348
+388,Jamaica,Latin America and the Caribbean,Caribbean,upper_middle,33.007
+474,Martinique,Latin America and the Caribbean,Caribbean,high,3.728
+500,Montserrat,Latin America and the Caribbean,Caribbean,none,0.039
+630,Puerto Rico,Latin America and the Caribbean,Caribbean,high,18.851
+652,Saint-Barthelemy,Latin America and the Caribbean,Caribbean,high,0.053
+659,Saint Kitts and Nevis,Latin America and the Caribbean,Caribbean,high,0.549
+662,Saint Lucia,Latin America and the Caribbean,Caribbean,upper_middle,2.019
+663,Saint Martin (French part),Latin America and the Caribbean,Caribbean,high,0.47
+670,Saint Vincent and the Grenadines,Latin America and the Caribbean,Caribbean,upper_middle,1.232
+534,Sint Maarten (Dutch part),Latin America and the Caribbean,Caribbean,high,0.39
+780,Trinidad and Tobago,Latin America and the Caribbean,Caribbean,high,16.094
+796,Turks and Caicos Islands,Latin America and the Caribbean,Caribbean,high,0.496
+850,United States Virgin Islands,Latin America and the Caribbean,Caribbean,high,0.959
+84,Belize,Latin America and the Caribbean,Central America,upper_middle,7.41
+188,Costa Rica,Latin America and the Caribbean,Central America,upper_middle,51.969
+222,El Salvador,Latin America and the Caribbean,Central America,upper_middle,99.428
+320,Guatemala,Latin America and the Caribbean,Central America,upper_middle,377.167
+340,Honduras,Latin America and the Caribbean,Central America,lower_middle,233.793
+484,Mexico,Latin America and the Caribbean,Central America,upper_middle,2037.689
+558,Nicaragua,Latin America and the Caribbean,Central America,lower_middle,132.214
+591,Panama,Latin America and the Caribbean,Central America,high,71.469
+32,Argentina,Latin America and the Caribbean,South America,upper_middle,503.823
+68,Bolivia (Plurinational State of),Latin America and the Caribbean,South America,lower_middle,260.151
+76,Brazil,Latin America and the Caribbean,South America,upper_middle,2601.67
+152,Chile,Latin America and the Caribbean,South America,high,176.196
+170,Colombia,Latin America and the Caribbean,South America,upper_middle,705.009
+218,Ecuador,Latin America and the Caribbean,South America,upper_middle,270.3
+238,Falkland Islands (Malvinas),Latin America and the Caribbean,South America,none,0.039
+254,French Guiana,Latin America and the Caribbean,South America,high,7.707
+328,Guyana,Latin America and the Caribbean,South America,high,16.764
+600,Paraguay,Latin America and the Caribbean,South America,upper_middle,136.778
+604,Peru,Latin America and the Caribbean,South America,upper_middle,539.623
+740,Suriname,Latin America and the Caribbean,South America,upper_middle,10.879
+858,Uruguay,Latin America and the Caribbean,South America,high,33.443
+862,Venezuela (Bolivarian Republic of),Latin America and the Caribbean,South America,none,426.984
+60,Bermuda,Northern America,,high,0.521
+124,Canada,Northern America,,high,356.745
+304,Greenland,Northern America,,high,0.789
+666,Saint Pierre and Miquelon,Northern America,,high,0.03
+840,United States of America,Northern America,,high,3657.476
+36,Australia,Oceania,Australia/New Zealand,high,304.34
+554,New Zealand,Oceania,Australia/New Zealand,high,59.236
+242,Fiji,Oceania,Melanesia,upper_middle,16.631
+540,New Caledonia,Oceania,Melanesia,high,4.134
+598,Papua New Guinea,Oceania,Melanesia,lower_middle,255.331
+90,Solomon Islands,Oceania,Melanesia,lower_middle,21.548
+548,Vanuatu,Oceania,Melanesia,lower_middle,8.988
+316,Guam,Oceania,Micronesia,high,2.941
+296,Kiribati,Oceania,Micronesia,lower_middle,3.421
+584,Marshall Islands,Oceania,Micronesia,upper_middle,0.821
+583,Micronesia (Fed. States of),Oceania,Micronesia,lower_middle,2.512
+520,Nauru,Oceania,Micronesia,high,0.303
+580,Northern Mariana Islands,Oceania,Micronesia,high,0.583
+585,Palau,Oceania,Micronesia,upper_middle,0.193
+16,American Samoa,Oceania,Polynesia,high,0.731
+184,Cook Islands,Oceania,Polynesia,none,0.178
+258,French Polynesia,Oceania,Polynesia,high,3.066
+570,Niue,Oceania,Polynesia,none,0.025
+882,Samoa,Oceania,Polynesia,lower_middle,5.503
+772,Tokelau,Oceania,Polynesia,none,0.047
+776,Tonga,Oceania,Polynesia,upper_middle,2.418
+798,Tuvalu,Oceania,Polynesia,upper_middle,0.226
+876,Wallis and Futuna Islands,Oceania,Polynesia,none,0.098

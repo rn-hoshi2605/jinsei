@@ -1,0 +1,357 @@
+// 画面遷移と操作の制御
+import { createRng } from '../engine/rng.js';
+import { generateBirth } from '../engine/birth.js';
+import * as G from '../engine/game.js';
+import { toJsonText, loadSave } from '../engine/save.js';
+import * as store from './storage.js';
+import * as V from './views.js';
+
+// テスト用: URL に ?seed=数値 を付けると乱数を固定できる
+const seedParam = new URLSearchParams(location.search).get('seed');
+const rng = createRng(seedParam !== null && seedParam !== '' ? Number(seedParam) : undefined);
+
+const ui = {
+  screen: 'title',
+  tab: 'actions',
+  current: null,
+  savedAt: null,
+  draft: null,
+  sheets: [],
+  busy: false,
+  saveError: null,
+  loadError: null,
+  loadRaw: null,
+  pendingImport: null,
+};
+
+const app = document.getElementById('app');
+
+function currentSheet() {
+  if (ui.sheets.length) return ui.sheets[0];
+  if (ui.screen === 'life' && ui.current?.pending) return { type: 'pending' };
+  return null;
+}
+
+function render() {
+  let html = '';
+  const s = ui.current;
+  switch (ui.screen) {
+    case 'birth': html = V.birthView(ui.draft); break;
+    case 'life': html = s ? V.lifeView(s, ui.tab, ui) : V.titleView(ui); break;
+    case 'review': html = s ? V.reviewView(s) : V.titleView(ui); break;
+    case 'settings': html = V.settingsView(ui); break;
+    default: html = V.titleView(ui);
+  }
+  const sheet = currentSheet();
+  const sheetState = sheet?.type === 'dialog' || sheet?.type === 'menu' ? s : s;
+  app.innerHTML = html + (sheet ? V.sheetView(sheet, sheetState, ui) : '');
+  document.body.classList.toggle('has-sheet', !!sheet);
+  if (ui.busy) app.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  const sh = app.querySelector('.sheet');
+  if (sh) sh.scrollTop = 0;
+}
+
+function setScreen(screen) {
+  ui.screen = screen;
+  ui.sheets = [];
+  render();
+  window.scrollTo(0, 0);
+}
+
+function dialog(title, lines, opts = {}) {
+  ui.sheets.unshift({ type: 'dialog', title, lines, ...opts });
+  render();
+}
+
+async function persist(state) {
+  try {
+    ui.savedAt = await store.writeState(state);
+    ui.saveError = null;
+    return true;
+  } catch (e) {
+    ui.saveError = `${e.message || e}。「再試行」するか、「書き出す」でバックアップしてください。`;
+    return false;
+  }
+}
+
+/** 状態を変える操作。保存が終わるまで他の操作を受け付けない（連打・二重送信の防止）。 */
+async function mutate(fn, after) {
+  if (ui.busy) return;
+  ui.busy = true;
+  render();
+  try {
+    const before = ui.current;
+    const next = fn(before);
+    await persist(next);
+    ui.current = next;
+    if (after) after(before, next);
+  } catch (e) {
+    if (e instanceof G.GameError) {
+      ui.busy = false;
+      dialog('操作できません', [e.message], { cancelLabel: '閉じる' });
+      return;
+    }
+    console.error(e);
+    ui.busy = false;
+    dialog('エラー', [String(e.message || e)], { cancelLabel: '閉じる' });
+    return;
+  } finally {
+    ui.busy = false;
+  }
+  render();
+}
+
+function yearFinished(before, next) {
+  return next.phase === 'ended' || next.player.age > before.player.age;
+}
+
+function download(name, text) {
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+async function startDraft() {
+  if (ui.busy) return;
+  ui.busy = true;
+  const draft = ui.draft;
+  const ok = await persist(draft);
+  ui.busy = false;
+  if (!ok) {
+    dialog('保存に失敗しました', [ui.saveError, '人生は開始されていません。既存の保存データはそのままです。'], { cancelLabel: '閉じる' });
+    ui.saveError = null;
+    return;
+  }
+  ui.current = draft;
+  ui.draft = null;
+  ui.tab = 'actions';
+  setScreen('life');
+}
+
+async function finishImport(state) {
+  if (ui.busy) return;
+  ui.busy = true;
+  const ok = await persist(state);
+  ui.busy = false;
+  if (!ok) {
+    dialog('復元に失敗しました', [ui.saveError, '現在のデータは変更していません。'], { cancelLabel: '閉じる' });
+    ui.saveError = null;
+    return;
+  }
+  ui.current = state;
+  ui.loadError = null;
+  ui.loadRaw = null;
+  ui.pendingImport = null;
+  setScreen(state.phase === 'ended' ? 'review' : 'life');
+}
+
+function existingDesc() {
+  const s = ui.current;
+  return s.phase === 'ended' ? `終わった人生（${s.player.name}・享年${s.death.age}）` : `進行中の人生（${s.player.name}・${s.player.age}歳）`;
+}
+
+const PREVIEW_KINDS = new Set(['promotion', 'qualExam', 'treatment', 'propose', 'quit', 'retire', 'breakup']);
+const TARGET_KINDS = new Set(['spendTime', 'confess', 'enroll']);
+
+const handlers = {
+  'new-life'() {
+    ui.draft = generateBirth(rng);
+    setScreen('birth');
+  },
+  reroll() {
+    ui.draft = generateBirth(rng);
+    render();
+    window.scrollTo(0, 0);
+  },
+  'confirm-birth'() {
+    if (ui.current || ui.loadError) {
+      const lines = ui.current
+        ? [`${existingDesc()}は上書きされ、元に戻せません。`, '残したい場合は、キャンセルして先にバックアップしてください。']
+        : ['読み込めなかった保存データは上書きされます。'];
+      dialog('上書きの確認', lines, { okAct: 'confirm-birth-ok', okLabel: '上書きして始める', danger: true });
+    } else startDraft();
+  },
+  'confirm-birth-ok'() {
+    ui.sheets.shift();
+    startDraft();
+  },
+  continue() {
+    setScreen(ui.current.phase === 'ended' ? 'review' : 'life');
+  },
+  export() {
+    if (!ui.current) return;
+    download(`jinsei-${stamp()}.json`, toJsonText(ui.current));
+  },
+  'export-raw'() {
+    download(`jinsei-raw-${stamp()}.json`, JSON.stringify(ui.loadRaw, null, 1));
+  },
+  import() {
+    const input = document.getElementById('import-file');
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  },
+  'import-ok'() {
+    ui.sheets.shift();
+    finishImport(ui.pendingImport);
+  },
+  settings() {
+    setScreen('settings');
+  },
+  'to-title'() {
+    setScreen('title');
+  },
+  'to-review'() {
+    setScreen('review');
+  },
+  menu() {
+    ui.sheets.unshift({ type: 'menu' });
+    render();
+  },
+  tab(arg) {
+    ui.tab = arg;
+    render();
+  },
+  'close-sheet'() {
+    ui.sheets.shift();
+    render();
+  },
+  action(id) {
+    const a = G.getActions(ui.current).find((x) => x.id === id);
+    if (!a || !a.enabled) return;
+    if (a.kind === 'jobSearch') {
+      mutate((s) => G.viewJobs(s, s.rev, rng), () => ui.sheets.unshift({ type: 'jobs' }));
+    } else if (TARGET_KINDS.has(a.kind)) {
+      ui.sheets.unshift({ type: 'targets', actionId: id });
+      render();
+    } else if (PREVIEW_KINDS.has(a.kind)) {
+      ui.sheets.unshift({ type: 'confirm-action', actionId: id });
+      render();
+    } else {
+      doAction(id, {});
+    }
+  },
+  'do-action'(id) {
+    ui.sheets.shift();
+    doAction(id, {});
+  },
+  'do-target'(targetId) {
+    const top = ui.sheets.shift();
+    doAction(top.actionId, { personId: targetId, courseId: targetId });
+  },
+  apply(listingId) {
+    ui.sheets.shift();
+    doAction('job_search', { listingId });
+  },
+  resolve(optionId) {
+    mutate(
+      (s) => G.resolvePending(s, s.rev, s.pending.id, optionId, rng),
+      (before, next) => {
+        ui.sheets.push({ type: 'result' });
+        if (yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+      },
+    );
+  },
+  'next-year'() {
+    mutate(
+      (s) => G.advanceYear(s, s.rev, rng),
+      (before, next) => {
+        if (yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+        ui.tab = 'actions';
+      },
+    );
+  },
+  async 'retry-save'() {
+    if (ui.busy || !ui.current) return;
+    ui.busy = true;
+    render();
+    await persist(ui.current);
+    ui.busy = false;
+    render();
+  },
+  'delete-save'() {
+    dialog('保存データの削除', [`${existingDesc()}を端末から削除します。元に戻せません。`], { okAct: 'delete-save-ok', okLabel: '削除する', danger: true });
+  },
+  async 'delete-save-ok'() {
+    ui.sheets.shift();
+    try {
+      await store.clearSave();
+      ui.current = null;
+      ui.savedAt = null;
+      setScreen('title');
+    } catch (e) {
+      dialog('削除できませんでした', [String(e.message || e)], { cancelLabel: '閉じる' });
+    }
+  },
+};
+
+function doAction(id, params) {
+  mutate((s) => G.performAction(s, s.rev, id, params, rng), () => ui.sheets.push({ type: 'result' }));
+}
+
+app.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el || el.disabled || ui.busy) return;
+  const fn = handlers[el.dataset.act];
+  if (fn) fn(el.dataset.arg);
+});
+
+app.addEventListener('change', async (ev) => {
+  if (ev.target.id !== 'import-file') return;
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    dialog('読み込めません', ['ファイルを開けませんでした。現在のデータは変更していません。'], { cancelLabel: '閉じる' });
+    return;
+  }
+  let state;
+  try {
+    state = loadSave(text).state;
+  } catch (e) {
+    dialog('復元できません', [e.message, '現在のデータは変更していません。'], { cancelLabel: '閉じる' });
+    return;
+  }
+  ui.pendingImport = state;
+  if (ui.current || ui.loadError) {
+    dialog('上書きの確認', [`${ui.current ? existingDesc() : '読み込めなかった保存データ'}は、ファイルの人生（${state.player.name}・${state.phase === 'ended' ? `享年${state.death.age}` : `${state.player.age}歳`}）で上書きされます。`], { okAct: 'import-ok', okLabel: '上書きして復元', danger: true });
+  } else finishImport(state);
+});
+
+// 終了時（画面を離れるとき）にも保存する
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && ui.current && !ui.busy) store.writeState(ui.current).catch(() => {});
+});
+
+async function boot() {
+  const res = await store.loadCurrent();
+  if (res.state) {
+    ui.current = res.state;
+    ui.savedAt = res.savedAt;
+  } else if (res.error) {
+    ui.loadError = res.error.message || String(res.error);
+    ui.loadRaw = res.raw || null;
+  }
+  render();
+}
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+
+boot();

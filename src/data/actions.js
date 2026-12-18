@@ -1,0 +1,47 @@
+// 自由行動の定義。when は engine/conditions.js が解釈する宣言的な条件。
+// effects: 能力等の増減幅 [最小, 最大]。money は万円（負は支出、日本基準。物価係数を掛ける）。
+// income: 臨時収入（万円、所得係数を掛ける）。
+// kind があるものは engine/actions.js の専用処理で扱う。
+// IDは保存データ（年表など）から参照されるので変更しない。
+
+export const ACTIONS = [
+  // 0〜5歳
+  { id: 'picture_books', label: '絵本を読んでもらう', desc: '言葉や物語にふれる', when: { maxAge: 5 }, tag: 'study', effects: { int: [3, 5], happy: [1, 2] } },
+  { id: 'play_outside', label: '外で遊ぶ', desc: '体を動かして遊ぶ', when: { maxAge: 5 }, tag: 'health', effects: { health: [3, 5], happy: [1, 3] } },
+  { id: 'family_play', label: '家族と遊ぶ', desc: '家族とゆっくり過ごす', when: { maxAge: 5 }, tag: 'social', effects: { happy: [3, 5], soc: [1, 2] } },
+  { id: 'park_friends', label: '公園で友だちと遊ぶ', desc: '同じ年ごろの子と遊ぶ', when: { minAge: 3, maxAge: 5 }, tag: 'social', effects: { soc: [3, 5], happy: [1, 3] } },
+
+  // 学齢期以降
+  { id: 'study', label: '勉強する', desc: '授業の復習や課題に取り組む', when: { minAge: 6, student: true }, tag: 'study', effects: { int: [3, 6], happy: [-2, 0] } },
+  { id: 'reading', label: '読書する', desc: '本を読んで知識を広げる', when: { minAge: 6 }, tag: 'study', effects: { int: [2, 3], happy: [1, 2] } },
+  { id: 'play_friends', label: '友人と遊ぶ', desc: '友だちと過ごす', when: { minAge: 6, maxAge: 17 }, tag: 'social', effects: { soc: [3, 5], happy: [2, 4] } },
+  { id: 'sports', label: '運動する', desc: '体を動かして健康を保つ', when: { minAge: 6 }, tag: 'health', effects: { health: [3, 5], happy: [0, 2] } },
+  { id: 'career_talk', label: '進路相談をする', desc: '先生や家族と将来について話す', when: { minAge: 12, maxAge: 17, student: true }, tag: 'exam', effects: { examPrep: [3, 4], int: [0, 1] }, note: '次の受験の成功確率が少し上がる' },
+  { id: 'exam_prep', label: '受験勉強をする', desc: '入学試験に向けて集中して勉強する', when: { examYear: true }, tag: 'exam', effects: { examPrep: [5, 8], int: [1, 3], happy: [-3, -1] }, note: '次の受験の成功確率が上がる' },
+  { id: 'teen_job', label: 'アルバイトをする', desc: '放課後や休日に働く', when: { minAge: 16, maxAge: 17, student: true }, tag: 'work', income: 30, effects: { soc: [1, 2], happy: [0, 1], int: [-1, 0] } },
+  { id: 'rest', label: '休む', desc: '無理をせず体と心を休める', when: { minAge: 6 }, tag: 'rest', effects: { health: [2, 4], happy: [1, 3] } },
+
+  // 成人
+  { id: 'job_search', kind: 'jobSearch', label: '求人を見る', desc: '見るだけなら行動回数は減らない。応募で1回使う', when: { minAge: 15, notStudentUnder: 18 } },
+  { id: 'self_study', label: '自分で勉強する', desc: '仕事や将来に役立つ勉強をする', when: { minAge: 18, student: false }, tag: 'study', effects: { int: [2, 4], happy: [-1, 0], examPrep: [2, 4] } },
+  { id: 'bookkeeping_exam', kind: 'qualExam', qual: 'bookkeeping', label: '簿記の試験を受ける', desc: '合格すると経理の求人に応募できる', when: { minAge: 16, lacksQual: 'bookkeeping' }, cost: 1 },
+  { id: 'enroll', kind: 'enroll', label: '学校に入り直す', desc: '大学・看護学校・専門課程を受験する。入学すると今の仕事は辞める', when: { minAge: 18, maxAge: 60, student: false } },
+  { id: 'work_hard', label: '仕事に打ち込む', desc: '成果を出して評価を上げる', when: { employed: true }, tag: 'work', effects: { performance: [8, 12], health: [-3, -1], happy: [-2, 0] }, note: '昇進の成功確率が上がる' },
+  { id: 'promotion', kind: 'promotion', label: '昇進に挑戦する', desc: '昇進の面談・試験を受ける', when: { employed: true } },
+  { id: 'quit_job', kind: 'quit', label: '仕事を辞める', desc: '今の勤務先を退職する', when: { employed: true } },
+  { id: 'retire', kind: 'retire', label: '引退する', desc: '仕事から離れて年金で暮らす', when: { minAge: 60, retired: false, student: false } },
+  { id: 'meet_people', kind: 'meet', label: '出会いを探す', desc: '新しい人と知り合う', when: { minAge: 18 }, cost: 2 },
+  { id: 'spend_time', kind: 'spendTime', label: '誰かと過ごす', desc: '知り合いや恋人と時間を過ごす', when: { minAge: 18, hasPeople: true }, cost: 2 },
+  { id: 'confess', kind: 'confess', label: '告白する', desc: '交際を申し込む', when: { minAge: 18, hasPeople: true } },
+  { id: 'propose', kind: 'propose', label: 'プロポーズする', desc: '結婚を申し込む', when: { relationship: 'dating' } },
+  { id: 'breakup', kind: 'breakup', label: '関係を終わらせる', desc: '別れる・離婚する', when: { relationship: 'any' } },
+  { id: 'hang_out', label: '友人と交流する', desc: '友人と食事や会話を楽しむ', when: { minAge: 18 }, tag: 'social', cost: 3, effects: { soc: [2, 4], happy: [2, 4] } },
+  { id: 'hobby', label: '趣味を楽しむ', desc: '好きなことに時間を使う', when: { minAge: 18 }, tag: 'rest', cost: 5, effects: { happy: [3, 5] } },
+  { id: 'travel', label: '旅行に行く', desc: '少し遠くへ出かける', when: { minAge: 18 }, tag: 'rest', cost: 20, effects: { happy: [5, 8], health: [0, 1], soc: [0, 1] } },
+  { id: 'volunteer', label: '地域の活動に参加する', desc: '地域の人と関わる', when: { minAge: 18 }, tag: 'social', effects: { soc: [2, 3], happy: [1, 3] } },
+  { id: 'treatment', kind: 'treatment', label: '治療を受ける', desc: '病院で治療を受ける', when: { ill: true }, cost: 10 },
+];
+
+export function actionById(id) {
+  return ACTIONS.find((a) => a.id === id) || null;
+}

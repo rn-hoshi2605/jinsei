@@ -1,0 +1,654 @@
+// ゲーム進行のAPI。UIはこのモジュールの関数だけで状態を変更する。
+// すべての変更関数は (state, rev, ...) を受け取り、新しい state を返す（元の state は変更しない）。
+// rev が現在の state.rev と一致しないときは拒否する（連打・二重送信で結果や費用を重複させない）。
+import { ACTIONS, actionById } from '../data/actions.js';
+import { SCHOOLS } from '../data/education.js';
+import { jobById, RANKS } from '../data/jobs.js';
+import { QUALIFICATIONS } from '../data/jobs.js';
+import { rollSuccess } from './rng.js';
+import { clone, clampStat, rangeRoll, yen } from './util.js';
+import {
+  snapshot, diffSnapshots, addTimeline, nextId, partner, activePeople, scaleCost, scaleIncome,
+} from './state.js';
+import { checkWhen } from './conditions.js';
+import { applyExtra, settleYear } from './finance.js';
+import {
+  generateListings, listingView, acceptOffer, endCurrentJob, promotionCheck, promotionChance, applyRank,
+} from './career.js';
+import {
+  examChance, enrollSchool, graduate, adultCourseOptions, highSchoolOptions, afterHighOptions, qualExamChance,
+} from './school.js';
+import {
+  createPerson, addAcquaintance, spendTime, confessCheck, confessChance, proposeCheck, proposeChance,
+  startDating, marry, endRelationship, yearlyRelationshipDrift,
+} from './romance.js';
+import {
+  applyEffects, pickRandomEvent, eventContext, fillText, eventOptions, resolveEventChoice, eventById,
+} from './effects.js';
+import { deathProbability, deathCause, yearlyHealthDrift } from './mortality.js';
+import { newYear } from './birth.js';
+
+export class GameError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function begin(state, rev) {
+  if (state.rev !== rev) throw new GameError('stale', 'この操作はすでに処理されています。');
+  const s = clone(state);
+  return s;
+}
+
+function commit(s) {
+  s.rev = (s.rev || 0) + 1;
+  return s;
+}
+
+// ───────────────────────── 行動一覧
+
+export function getActions(state) {
+  if (state.phase !== 'actions') return [];
+  const p = state.player;
+  const out = [];
+  for (const def of ACTIONS) {
+    if (!checkWhen(state, def.when)) continue;
+    const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, cost: def.cost ? scaleCost(state, def.cost) : 0, enabled: true, reason: null };
+    if (def.kind === 'jobSearch') {
+      item.canApply = state.year.actionsLeft > 0;
+      if (!item.canApply) item.note = '行動回数が残っていないため、応募は来年から';
+    } else if (state.year.actionsLeft <= 0) {
+      item.enabled = false;
+      item.reason = 'この年の行動回数を使い切った';
+    }
+    if (item.enabled && item.cost && p.savings < item.cost) {
+      item.enabled = false;
+      item.reason = `貯金が足りない（${yen(item.cost)}必要）`;
+    }
+    if (item.enabled) {
+      let chk = null;
+      if (def.kind === 'promotion') chk = promotionCheck(state);
+      if (def.kind === 'propose') chk = proposeCheck(state);
+      if (def.kind === 'confess') {
+        if (partner(state)) chk = { ok: false, reason: '交際・結婚中の相手がいる（初版は1人まで）' };
+        else if (!activePeople(state).some((x) => x.status === 'acquaintance')) chk = { ok: false, reason: 'まだ知り合いがいない' };
+      }
+      if (chk && !chk.ok) {
+        item.enabled = false;
+        item.reason = chk.reason;
+      }
+    }
+    if (item.enabled && def.kind === 'promotion') {
+      const ch = promotionChance(state);
+      item.pct = ch.pct;
+      item.factors = ch.factors;
+    }
+    if (item.enabled && def.kind === 'qualExam') {
+      const ch = qualExamChance(state);
+      item.pct = ch.pct;
+      item.factors = ch.factors;
+    }
+    if (item.enabled && def.kind === 'treatment') {
+      const ch = treatmentChance(state);
+      item.pct = ch.pct;
+      item.factors = ch.factors;
+    }
+    if (item.enabled && def.kind === 'propose') {
+      const ch = proposeChance(state);
+      item.pct = ch.pct;
+      item.factors = ch.factors;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+export function treatmentChance(state) {
+  const h = state.player.stats.health;
+  const factors = [{ label: '基本', value: 45 }, { label: `健康（${h}）`, value: Math.round(h * 0.4) }];
+  return { pct: Math.max(5, Math.min(95, factors.reduce((s, f) => s + f.value, 0))), factors };
+}
+
+/** 対象を選ぶ行動（告白・一緒に過ごす）の候補 */
+export function actionTargets(state, actionId) {
+  const people = activePeople(state);
+  if (actionId === 'spend_time') return people.map((x) => ({ id: x.id, label: `${x.name}と過ごす`, person: x, pct: null }));
+  if (actionId === 'confess') {
+    return people.filter((x) => x.status === 'acquaintance').map((x) => {
+      const chk = confessCheck(state, x);
+      const ch = confessChance(state, x);
+      return { id: x.id, label: `${x.name}に告白する`, person: x, pct: chk.ok ? ch.pct : null, factors: ch.factors, disabled: !chk.ok, reason: chk.reason };
+    });
+  }
+  if (actionId === 'enroll') return adultCourseOptions(state);
+  return [];
+}
+
+// ───────────────────────── 求人
+
+/** 求人を見る（行動回数を消費しない）。同じ年の間は同じ求人を表示する。 */
+export function viewJobs(state, rev, rng) {
+  const s = begin(state, rev);
+  if (s.phase !== 'actions' || s.pending) throw new GameError('busy', '先に選択を終えてください。');
+  if (!s.year.listings || s.year.listings.age !== s.player.age) s.year.listings = generateListings(s, rng);
+  return commit(s);
+}
+
+export function jobListings(state) {
+  if (!state.year.listings) return [];
+  return state.year.listings.items.map((l) => listingView(state, l));
+}
+
+// ───────────────────────── 行動の実行
+
+export function performAction(state, rev, actionId, params = {}, rng) {
+  const s = begin(state, rev);
+  if (s.phase !== 'actions') throw new GameError('phase', '今は行動できません。');
+  if (s.pending) throw new GameError('pending', '先に選択を終えてください。');
+  const def = actionById(actionId);
+  const item = getActions(s).find((a) => a.id === actionId);
+  if (!def || !item) throw new GameError('unavailable', 'この行動は今は選べません。');
+  if (!item.enabled) throw new GameError('disabled', item.reason);
+  const p = s.player;
+  const before = snapshot(s);
+  let res = { title: def.label, text: '', success: null, pct: null, roll: null, notes: [] };
+
+  const pay = () => {
+    if (item.cost) applyExtra(s, def.label, -item.cost);
+  };
+  const roll = (pct) => {
+    const r = rollSuccess(pct, rng);
+    res.pct = r.pct;
+    res.roll = r.roll;
+    res.success = r.success;
+    return r.success;
+  };
+
+  switch (def.kind) {
+    case null:
+    case undefined: {
+      pay();
+      if (def.income) applyExtra(s, 'アルバイト代', scaleIncome(s, def.income) || 1);
+      res.notes = applyEffects(s, def.effects, rng, { tag: def.tag, label: def.label });
+      res.text = flavorText(def.id);
+      break;
+    }
+    case 'jobSearch': {
+      if (s.year.actionsLeft <= 0) throw new GameError('disabled', '行動回数が残っていません。');
+      const listing = s.year.listings?.items.find((l) => l.id === params.listingId);
+      if (!listing || s.year.listings.age !== p.age) throw new GameError('unavailable', '求人が見つかりません。');
+      if (listing.applied) throw new GameError('disabled', 'この求人には応募済みです。');
+      const view = listingView(s, listing);
+      if (!view.eligible) throw new GameError('disabled', view.reasons.join('、'));
+      listing.applied = true;
+      p.applications++;
+      res.title = `${listing.title}に応募`;
+      if (roll(view.pct)) {
+        addTimeline(s, 'job_offer', `${listing.title}に応募し、内定を得た。`, { jobId: listing.jobId });
+        res.text = `${listing.title}（提示年収${yen(listing.salary)}）から内定が出た。承諾するか辞退するかを選ぶ。`;
+        s.pending = {
+          id: nextId(s, 'pd'), source: 'action', type: 'job_offer', title: '内定の返事', text: res.text,
+          options: [
+            { id: 'accept', label: '承諾する', pct: null, note: offerNote(s, listing) },
+            { id: 'decline', label: '辞退する', pct: null, note: '今の状況を続ける' },
+          ],
+          ctx: { listing: { ...listing } },
+        };
+      } else {
+        p.rejections++;
+        addTimeline(s, 'job_reject', `${listing.title}に応募したが、不採用だった。`, { jobId: listing.jobId });
+        res.text = `${listing.title}は不採用だった。${p.job ? '今の仕事と年収はそのまま。' : ''}別の求人への応募や、勉強して来年に備えることもできる。`;
+      }
+      break;
+    }
+    case 'qualExam': {
+      pay();
+      const ch = qualExamChance(s);
+      const ql = QUALIFICATIONS[def.qual].label;
+      if (roll(ch.pct)) {
+        p.quals.push(def.qual);
+        p.examPrep = 0;
+        addTimeline(s, 'qual', `${ql}を取得した。`);
+        res.text = `試験に合格し、${ql}を取得した。`;
+      } else {
+        addTimeline(s, 'qual_fail', `${ql}の試験に挑んだが、不合格だった。`);
+        res.text = '不合格だった。勉強を続ければ合格の可能性が上がる。';
+      }
+      break;
+    }
+    case 'enroll': {
+      const opt = adultCourseOptions(s).find((o) => o.id === params.courseId);
+      if (!opt || opt.disabled) throw new GameError('disabled', opt ? opt.reason : '課程が見つかりません。');
+      const label = SCHOOLS[opt.id].label;
+      res.title = `${label}を受験`;
+      if (roll(opt.pct)) {
+        if (p.job) {
+          addTimeline(s, 'quit', `進学のため${p.job.title}を退職した。`);
+          endCurrentJob(s, '進学のため退職');
+        }
+        enrollSchool(s, opt.id);
+        res.text = `${label}に合格し、入学した。`;
+      } else {
+        addTimeline(s, 'exam_fail', `${label}を受験したが、不合格だった。`);
+        res.text = `${label}は不合格だった。${p.job ? '今の仕事はそのまま続ける。' : ''}`;
+      }
+      break;
+    }
+    case 'promotion': {
+      const ch = promotionChance(s);
+      if (roll(ch.pct)) {
+        applyRank(p.job, p.job.rank + 1);
+        p.performance = 0;
+        addTimeline(s, 'promotion', `${RANKS[p.job.rank].label}に昇進した。`);
+        res.text = `${RANKS[p.job.rank].label}に昇進し、年収が${yen(p.job.salary)}になった。`;
+      } else {
+        p.performance = Math.floor(p.performance / 2);
+        res.text = '今回は昇進できなかった。役職と年収はそのまま。';
+      }
+      break;
+    }
+    case 'quit': {
+      const title = p.job.title;
+      addTimeline(s, 'quit', `${title}を退職した。`);
+      endCurrentJob(s, '自己都合退職');
+      res.text = `${title}を退職した。`;
+      break;
+    }
+    case 'retire': {
+      if (p.job) endCurrentJob(s, '引退');
+      p.retired = true;
+      addTimeline(s, 'retire', `${p.age}歳で仕事から引退した。`);
+      res.text = '仕事から引退した。これからは年金で暮らす（65歳未満は年金なし）。';
+      break;
+    }
+    case 'meet': {
+      pay();
+      const person = createPerson(s, rng);
+      addAcquaintance(s, person);
+      addTimeline(s, 'meet', `${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`, { personId: person.id });
+      res.text = `${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`;
+      p.stats.soc = clampStat(p.stats.soc + rangeRoll([0, 2], rng));
+      break;
+    }
+    case 'spendTime': {
+      const person = activePeople(s).find((x) => x.id === params.personId);
+      if (!person) throw new GameError('unavailable', '相手が見つかりません。');
+      pay();
+      spendTime(s, person, rng);
+      p.stats.happy = clampStat(p.stats.happy + rangeRoll([1, 3], rng));
+      res.title = `${person.name}と過ごす`;
+      res.text = `${person.name}と一緒に過ごした。相手からの好意 ${person.affection}、信頼 ${person.trust}。`;
+      break;
+    }
+    case 'confess': {
+      const person = activePeople(s).find((x) => x.id === params.personId);
+      const chk = confessCheck(s, person);
+      if (!chk.ok) throw new GameError('disabled', chk.reason);
+      const ch = confessChance(s, person);
+      res.title = `${person.name}に告白`;
+      if (roll(ch.pct)) {
+        startDating(s, person);
+        p.stats.happy = clampStat(p.stats.happy + 6);
+        res.text = `${person.name}は気持ちを受け入れてくれた。交際が始まった。`;
+      } else {
+        person.affection = clampStat(person.affection - 5);
+        p.stats.happy = clampStat(p.stats.happy - 3);
+        addTimeline(s, 'confess_fail', `${person.name}に告白したが、断られた。`, { personId: person.id });
+        res.text = `${person.name}には断られた。知り合いとしての関係は続いている。`;
+      }
+      break;
+    }
+    case 'propose': {
+      const pt = partner(s);
+      const ch = proposeChance(s);
+      res.title = `${pt.name}にプロポーズ`;
+      if (roll(ch.pct)) {
+        marry(s, pt);
+        p.stats.happy = clampStat(p.stats.happy + 8);
+        res.text = `${pt.name}はプロポーズを受け入れた。結婚した。`;
+      } else {
+        pt.affection = clampStat(pt.affection - 8);
+        pt.trust = clampStat(pt.trust - 5);
+        addTimeline(s, 'propose_fail', `${pt.name}にプロポーズしたが、まだ結婚は考えられないと言われた。`, { personId: pt.id });
+        res.text = `${pt.name}からは「まだ結婚は考えられない」と言われた。交際は続いている。`;
+      }
+      break;
+    }
+    case 'breakup': {
+      const t = endRelationship(s, '自分から');
+      p.stats.happy = clampStat(p.stats.happy - rangeRoll([3, 6], rng));
+      res.text = t;
+      break;
+    }
+    case 'treatment': {
+      pay();
+      const ch = treatmentChance(s);
+      if (roll(ch.pct)) {
+        p.ill = false;
+        p.stats.health = clampStat(p.stats.health + 8);
+        addTimeline(s, 'recovery', '治療を受け、病気が回復した。');
+        res.text = '治療がうまくいき、病気が回復した。';
+      } else {
+        p.stats.health = clampStat(p.stats.health + 2);
+        res.text = '治療を受けたが、まだ回復していない。';
+      }
+      break;
+    }
+    default:
+      throw new GameError('unavailable', '未対応の行動です。');
+  }
+
+  s.year.actionsLeft -= 1;
+  s.year.actionLog.push(actionId);
+  finishResult(s, res, before);
+  return commit(s);
+}
+
+function offerNote(state, listing) {
+  const p = state.player;
+  const parts = [`年収${yen(listing.salary)}`];
+  if (p.job) parts.push(`今の${p.job.title}（${yen(p.job.salary)}）は退職`);
+  if (p.school) {
+    const def = SCHOOLS[p.school.id];
+    parts.push(p.school.yearsDone + 1 >= def.years ? `${def.label}は年末に卒業` : `${def.label}は中退`);
+  }
+  return parts.join('・');
+}
+
+const FLAVOR = {
+  picture_books: '家族に絵本を読んでもらった。', play_outside: '外で思いきり遊んだ。', family_play: '家族とゆっくり遊んだ。',
+  park_friends: '公園で友だちと遊んだ。', study: '机に向かって勉強した。', reading: '本を読んで過ごした。',
+  play_friends: '友だちと遊んだ。', sports: '体を動かした。', career_talk: '先生や家族に進路を相談した。',
+  exam_prep: '受験に向けて勉強した。', teen_job: 'アルバイトをした。', rest: 'ゆっくり休んだ。', self_study: '仕事や将来に向けて勉強した。',
+  work_hard: '仕事に打ち込んだ。', hang_out: '友人と食事をした。', hobby: '趣味を楽しんだ。', travel: '旅行に出かけた。', volunteer: '地域の活動に参加した。',
+};
+const flavorText = (id) => FLAVOR[id] || '';
+
+function finishResult(s, res, before) {
+  const diff = diffSnapshots(before, snapshot(s));
+  s.lastResult = { ...res, ...diff, age: s.player.age, actionsLeft: s.year?.actionsLeft ?? 0 };
+}
+
+// ───────────────────────── 年の進行
+
+/** 「次の年へ」。未決の選択があるとき・年末処理中は進めない。 */
+export function advanceYear(state, rev, rng, opts = {}) {
+  const s = begin(state, rev);
+  if (s.phase !== 'actions') throw new GameError('phase', '年末の処理中です。');
+  if (s.pending) throw new GameError('pending', '先に選択を終えてください。');
+  s.phase = 'yearEnd';
+  s.yearNotes = [];
+  s.yearEventIds = [];
+  s.endQueue = [];
+  if (s.player.school || s.player.age === 5 || s.player.flags.ronin) s.endQueue.push({ type: 'school' });
+  if (!opts.forceNoEvent) {
+    const ev = pickRandomEvent(s, rng);
+    if (ev) s.endQueue.push({ type: 'event', id: ev.id });
+  }
+  s.endQueue.push({ type: 'settle' });
+  s.lastResult = null;
+  processQueue(s, rng, opts);
+  return commit(s);
+}
+
+function processQueue(s, rng, opts) {
+  while (!s.pending && s.phase === 'yearEnd' && s.endQueue.length) {
+    const item = s.endQueue.shift();
+    if (item.type === 'school') handleSchool(s, rng);
+    else if (item.type === 'event') handleEvent(s, item, rng);
+    else if (item.type === 'settle') settle(s, rng, opts);
+  }
+}
+
+function makePending(s, data) {
+  s.pending = { id: nextId(s, 'pd'), ...data };
+}
+
+function handleSchool(s) {
+  const p = s.player;
+  if (!p.school && p.age === 5) {
+    enrollSchool(s, 'elementary');
+    s.yearNotes.push('来年から小学校に通う。');
+    return;
+  }
+  if (p.school) {
+    p.school.yearsDone += 1;
+    const def = SCHOOLS[p.school.id];
+    if (p.school.yearsDone < def.years) return;
+    const g = graduate(s);
+    s.yearNotes.push(g.text);
+    if (g.id === 'elementary') {
+      enrollSchool(s, 'middle');
+      s.yearNotes.push('来年から中学校に通う。');
+    } else if (g.id === 'middle' && !p.job) {
+      makePending(s, { source: 'mandatory', type: 'exam_high', title: '中学卒業後の進路', text: '中学校を卒業する。次の進路を選ぶ。', options: highSchoolOptions(s, []), ctx: { tried: [] } });
+    } else if ((g.id === 'high' || g.id === 'high_easy') && !p.job) {
+      makePending(s, { source: 'mandatory', type: 'after_high', title: '高校卒業後の進路', text: '高校を卒業する。次の進路を選ぶ。', options: afterHighOptions(s, []), ctx: { tried: [] } });
+    }
+    return;
+  }
+  if (p.flags.ronin) {
+    makePending(s, { source: 'mandatory', type: 'exam_retry', title: '再受験', text: '1年間の準備を経て、再び受験の時期が来た。', options: afterHighOptions(s, []), ctx: { tried: [] } });
+  }
+}
+
+function handleEvent(s, item, rng) {
+  const ev = eventById(item.id);
+  if (!ev) return;
+  s.yearEventIds.push(ev.id);
+  if (ev.once) s.usedOnceEvents.push(ev.id);
+  const ctx = eventContext(s, ev, rng);
+  const title = fillText(ev.title, ctx);
+  const text = fillText(ev.text, ctx);
+  if (ev.effects) {
+    const notes = applyEffects(s, ev.effects, rng, { label: title });
+    s.yearNotes.push(`${title}：${text}${notes.join('')}`);
+  }
+  if (ev.choices) {
+    makePending(s, { source: 'event', type: 'event', eventId: ev.id, title, text, options: eventOptions(s, ev), ctx });
+  }
+}
+
+function settle(s, rng, opts) {
+  const p = s.player;
+  const ledger = settleYear(s);
+  s.ledgerHistory.push(ledger);
+  if (p.job) {
+    p.job.yearsInJob += 1;
+    p.workYears += 1;
+    p.job.baseSalary = Math.round(p.job.baseSalary * 1.015);
+    applyRank(p.job, p.job.rank);
+  }
+  p.performance = Math.floor(p.performance * 0.7);
+  p.examPrep = Math.floor(p.examPrep * 0.7);
+
+  // 健康・幸福度
+  let dh = yearlyHealthDrift(p.age) + rng.int(-1, 1) - (p.ill ? 2 : 0);
+  if (p.age < 18 && p.stats.health < 60) dh += 1;
+  p.stats.health = clampStat(p.stats.health + dh);
+  const pt = partner(s);
+  const unemployedAdult = p.age >= 18 && p.age < 65 && !p.job && !p.school && !p.retired && !p.flags.ronin;
+  let dj = Math.round((55 - p.stats.happy) * 0.1);
+  if (p.savings < 0 && p.age >= 18) dj -= 3;
+  if (pt && pt.status === 'married') dj += 2;
+  if (unemployedAdult) dj -= 2;
+  if (p.ill) dj -= 2;
+  p.stats.happy = clampStat(p.stats.happy + dj);
+  if (p.ill && rng.chance(0.35)) {
+    p.ill = false;
+    addTimeline(s, 'recovery', '病気が自然に回復した。');
+  }
+
+  yearlyRelationshipDrift(s);
+  updateFamily(s, rng, opts);
+  updatePeople(s, rng, opts);
+
+  const q = deathProbability(p.age, p.stats.health, p.ill);
+  const summary = { age: p.age, notes: s.yearNotes, ledger };
+  if (!opts.forceSurvive && rng.next() < q) {
+    const cause = deathCause(p.age, p.ill, rng);
+    s.phase = 'ended';
+    s.death = { age: p.age, cause };
+    addTimeline(s, 'death', `${p.age}歳で生涯を閉じた（${cause}）。`);
+    s.pending = null;
+    s.endQueue = [];
+    s.lastYearSummary = summary;
+    return;
+  }
+  // 生存: 本人と家族等を1歳加齢
+  p.age += 1;
+  for (const f of s.family) if (f.alive) f.age += 1;
+  for (const x of s.people) if (x.alive) x.age += 1;
+  s.lastEventIds = s.yearEventIds;
+  s.yearEventIds = [];
+  s.lastYearSummary = summary;
+  s.yearNotes = [];
+  s.year = newYear(s);
+  s.phase = 'actions';
+}
+
+function otherHealth(age) {
+  return Math.max(20, Math.min(80, 80 - Math.max(0, age - 45) * 0.9));
+}
+
+function updateFamily(s, rng, opts) {
+  const p = s.player;
+  for (const f of s.family) {
+    if (!f.alive) continue;
+    if (!opts.forceSurvive && rng.next() < deathProbability(f.age, otherHealth(f.age) + (f.caredAge === p.age ? 5 : 0))) {
+      f.alive = false;
+      f.deathAge = f.age;
+      addTimeline(s, 'family_death', `${f.label}（${f.name}）が${f.age}歳で亡くなった。`);
+      s.yearNotes.push(`${f.label}が亡くなった。`);
+      p.stats.happy = clampStat(p.stats.happy - 8);
+      continue;
+    }
+    if (f.relation === 'sibling') {
+      if (f.age === 6 && !f.jobId) f.jobTitle = '学生';
+      if (f.age === 20 && !f.jobId) {
+        f.jobId = 'company_employee';
+        f.jobTitle = rng.pick(['会社員', '販売員', '看護師', '公務員', '自営業', '大学生']);
+      }
+      continue;
+    }
+    if (f.income > 0 && f.age >= 65 && !f.retired) {
+      f.retired = true;
+      f.income = Math.max(1, Math.round(f.income * 0.45));
+      f.jobTitle = '年金生活';
+      s.yearNotes.push(`${f.label}が仕事を引退した。`);
+    } else if (f.income > 0 && !f.retired) {
+      f.income = Math.max(1, Math.round(f.income * (0.97 + rng.next() * 0.09)));
+    } else if (f.jobId === 'job_seeking' && rng.chance(0.3)) {
+      f.jobId = 'company_employee';
+      f.jobTitle = '会社員';
+      f.income = Math.max(1, scaleIncome(s, 380));
+      s.yearNotes.push(`${f.label}が新しい仕事に就いた。`);
+    }
+  }
+}
+
+function updatePeople(s, rng, opts) {
+  for (const x of s.people) {
+    if (!x.alive) continue;
+    if (x.age >= 65 && x.income > 0 && x.jobTitle !== '引退') {
+      x.income = Math.round(x.income * 0.45);
+      x.jobTitle = '引退';
+    }
+    const active = x.status === 'dating' || x.status === 'married';
+    if (active && !opts.forceSurvive && rng.next() < deathProbability(x.age, otherHealth(x.age))) {
+      x.alive = false;
+      x.status = 'widowed';
+      x.endAge = s.player.age;
+      x.endReason = '死別';
+      s.partnerId = null;
+      addTimeline(s, 'bereavement', `${x.name}が${x.age}歳で亡くなった。`, { personId: x.id });
+      s.yearNotes.push(`${x.name}が亡くなった。`);
+      s.player.stats.happy = clampStat(s.player.stats.happy - 12);
+    }
+  }
+}
+
+// ───────────────────────── 選択の確定
+
+export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) {
+  const s = begin(state, rev);
+  const pd = s.pending;
+  if (!pd || pd.id !== pendingId) throw new GameError('stale', 'この選択はすでに確定しています。');
+  const opt = pd.options.find((o) => o.id === optionId);
+  if (!opt || opt.disabled) throw new GameError('disabled', opt?.reason || '選べない選択肢です。');
+  const before = snapshot(s);
+  s.pending = null;
+  const res = { title: pd.title, text: '', success: null, pct: null, roll: null, notes: [] };
+  let r = null;
+  if (opt.pct !== null && opt.pct !== undefined) {
+    r = rollSuccess(opt.pct, rng);
+    Object.assign(res, { pct: r.pct, roll: r.roll, success: r.success });
+  }
+  const p = s.player;
+
+  switch (pd.type) {
+    case 'job_offer': {
+      const l = pd.ctx.listing;
+      if (optionId === 'accept') {
+        res.notes = acceptOffer(s, l);
+        res.text = `${l.title}の内定を承諾した。`;
+      } else {
+        addTimeline(s, 'job_decline', `${l.title}の内定を辞退した。`, { jobId: l.jobId });
+        res.text = `${l.title}の内定を辞退した。${p.job ? '今の仕事と年収はそのまま。' : ''}`;
+      }
+      break;
+    }
+    case 'exam_high':
+    case 'after_high':
+    case 'exam_retry': {
+      const tried = [...pd.ctx.tried];
+      if (SCHOOLS[optionId] && r) {
+        const label = SCHOOLS[optionId].label;
+        if (r.success) {
+          addTimeline(s, 'exam_pass', `${optionId === 'high' ? '第一志望の高校' : label}に合格した。`);
+          enrollSchool(s, optionId);
+          res.text = `${optionId === 'high' ? '第一志望の高校' : label}に合格した。`;
+        } else {
+          tried.push(optionId);
+          addTimeline(s, 'exam_fail', `${optionId === 'high' ? '第一志望の高校' : label}は不合格だった。`);
+          res.text = `${optionId === 'high' ? '第一志望の高校' : label}は不合格だった。ほかの進路を選ぶ。`;
+          const options = pd.type === 'exam_high' ? highSchoolOptions(s, tried) : afterHighOptions(s, tried);
+          makePending(s, { ...pd, id: undefined, options, ctx: { ...pd.ctx, tried } });
+          s.pending.id = nextId(s, 'pd');
+        }
+      } else if (optionId === 'correspondence') {
+        enrollSchool(s, 'high_easy', '入学した（通信制）');
+        res.text = '通信制の高校に入学した。';
+      } else if (optionId === 'ronin') {
+        p.flags.ronin = true;
+        addTimeline(s, 'ronin', '進学をあきらめず、翌年もう一度受験することにした。');
+        res.text = '来年もう一度受験する。受験勉強をすると成功確率が上がる。';
+      } else if (optionId === 'work') {
+        p.flags.ronin = false;
+        addTimeline(s, 'path_work', '進学せず、働く道を選んだ。');
+        res.text = '進学せずに働く道を選んだ。「求人を見る」から応募できる。';
+      }
+      break;
+    }
+    case 'event': {
+      const ev = eventById(pd.eventId);
+      const out = resolveEventChoice(s, ev, optionId, pd.ctx, rng, r);
+      res.text = out.text;
+      res.notes = out.notes;
+      s.yearNotes.push(`${pd.title}：${out.text}`);
+      break;
+    }
+    default:
+      throw new GameError('unavailable', '未対応の選択です。');
+  }
+  finishResult(s, res, before);
+  if (s.phase === 'yearEnd' && !s.pending) processQueue(s, rng, opts);
+  return commit(s);
+}
+
+export function isBlocked(state) {
+  return !!state.pending || state.phase !== 'actions';
+}
+
+export { examChance, jobById };

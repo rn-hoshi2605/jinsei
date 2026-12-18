@@ -1,0 +1,14 @@
+{
+  "name": "jinsei-nanshume",
+  "version": "1.0.0",
+  "private": true,
+  "description": "人生、何周目？ — スマートフォン向けの人生シミュレーション（静的Webアプリ）",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e.cjs",
+    "build:data": "python3 tools/build_country_data.py",
+    "build:sw": "node tools/build_sw.mjs",
+    "serve": "python3 -m http.server 8000"
+  }
+}
