@@ -94,10 +94,10 @@ export function tuitionShare(state) {
 }
 
 /** 行動などで支払った（受け取った）金額をその場で反映し、臨時収支として記録する */
-export function applyExtra(state, label, amount) {
+export function applyExtra(state, label, amount, type = 'once') {
   if (!amount) return;
   state.player.savings += amount;
-  state.year.ledger.extras.push({ label, amount });
+  state.year.ledger.extras.push({ label, amount, type, age: state.player.age });
 }
 
 /**
@@ -107,7 +107,7 @@ export function applyExtra(state, label, amount) {
 export function settleYear(state) {
   const p = state.player;
   const tuition = tuitionShare(state);
-  if (tuition) applyExtra(state, `学費（${SCHOOLS[p.school.id].label}・本人負担）`, -tuition);
+  if (tuition) applyExtra(state, `学費（${SCHOOLS[p.school.id].label}・本人負担）`, -tuition, 'school');
   const inc = annualIncome(state);
   const tax = inc.support ? 0 : taxFor(inc.amount);
   const living = livingCost(state);

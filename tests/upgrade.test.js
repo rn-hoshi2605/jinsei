@@ -29,11 +29,14 @@ test('分類と件数',()=>{
 test('健康・能力を分離、1回だけ決済',()=>{
  for(const id of ['gym','checkup','sports','drawing']){
  const base=adultState({savings:150});base.year.actionsLeft=1;
- const result=act(base,id,{},createRng(3)),stats=result.player.stats;
- const key=id==='sports'?'sport':id==='drawing'?'art':'health';
- for(const k of ['health','sport','art'])assert.ok(k===key?stats[k]>base.player.stats[k]:stats[k]===base.player.stats[k]);
- assert.equal(result.player.savings,150-G.getActions(base).find(a=>a.id===id).cost);
- assert.throws(()=>act(result,id,{},createRng(5)));
+ const params=id==='gym'?{contractId:'gym'}:{};
+ const result=act(base,id,params,createRng(3)),stats=result.player.stats;
+ // ジムは年間契約（健康＋スポーツ）。それ以外は1つの能力だけが伸びる
+ const keys=id==='gym'?['health','sport']:[id==='sports'?'sport':id==='drawing'?'art':'health'];
+ for(const k of ['health','sport','art'])assert.ok(keys.includes(k)?stats[k]>base.player.stats[k]:stats[k]===base.player.stats[k],id+k);
+ const a=G.getActions(base).find(a=>a.id===id);
+ assert.equal(result.player.savings,150-(a.minCost??a.cost));
+ assert.throws(()=>act(result,id,params,createRng(5)));
  }
 });
 test('年齢進行と選択中データの復元',()=>{

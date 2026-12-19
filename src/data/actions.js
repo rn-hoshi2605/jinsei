@@ -2,7 +2,9 @@
 // effects: 能力等の増減幅 [最小, 最大]。money は万円（負は支出、日本基準。物価係数を掛ける）。
 // income: 臨時収入（万円、所得係数を掛ける）。
 // kind があるものは engine/actions.js の専用処理で扱う。
-// confirm: 実行前に確認する（true なら費用を表示、文字列ならその文を表示）
+// confirm: 実行前に確認する（文字列ならその文を表示）。費用がある行動は、金額と実行後の貯金を必ず確認する。
+// cost: 単発の費用（万円・日本基準のゲーム用暫定値。物価係数を掛ける）
+// contracts: 年間契約の行動（data/contracts.js の ID）。travel の選択肢は data/travel.js。
 // IDは保存データ（年表など）から参照されるので変更しない。
 
 export const ACTIONS = [
@@ -27,6 +29,7 @@ export const ACTIONS = [
   { id: 'job_search', kind: 'jobSearch', label: '求人を見る', desc: '見るだけなら行動回数は減らない。応募で1回使う', when: { minAge: 15, notStudentUnder: 18 } },
   { id: 'self_study', label: '自分で勉強する', desc: '仕事や将来に役立つ勉強をする', when: { minAge: 18, student: false }, tag: 'study', effects: { int: [2, 4], happy: [-1, 0], examPrep: [2, 4] } },
   { id: 'bookkeeping_exam', kind: 'qualExam', qual: 'bookkeeping', label: '簿記の試験を受ける', desc: '合格すると経理の求人に応募できる', when: { minAge: 16, lacksQual: 'bookkeeping' }, cost: 1 },
+  { id: 'qual_school', label: '資格スクールに通う', desc: '講座で試験対策をする。今年と来年の資格試験の合格確率が上がる', when: { minAge: 16, lacksQual: 'bookkeeping' }, tag: 'study', cost: 30, effects: { int: [1, 2], happy: [-1, 0], qualBonus: 20 }, note: '資格試験の合格確率 ＋20％（今年と来年）' },
   { id: 'enroll', kind: 'enroll', label: '学校に入り直す', desc: '大学・看護学校・専門課程を受験する。入学すると今の仕事は辞める', when: { minAge: 18, maxAge: 60, student: false } },
   { id: 'work_hard', label: '仕事に打ち込む', desc: '成果を出して評価を上げる', when: { employed: true, onLeave: false }, tag: 'work', effects: { performance: [8, 12], health: [-3, -1], happy: [-2, 0] }, note: '昇進の成功確率が上がる' },
   { id: 'promotion', kind: 'promotion', label: '昇進に挑戦する', desc: '昇進の面談・試験を受ける', when: { employed: true, onLeave: false } },
@@ -35,16 +38,19 @@ export const ACTIONS = [
   { id: 'resume', label: '復職する', desc: '元の職場で仕事を再開する', when: { employed: true, onLeave: true } },
   { id: 'retire', kind: 'retire', label: '引退する', desc: '仕事から離れて年金で暮らす', when: { minAge: 60, retired: false, student: false } },
   { id: 'meet_people', kind: 'meet', label: '出会いを探す', desc: '新しい人と知り合う', when: { minAge: 18 }, cost: 2 },
-  { id: 'spend_time', kind: 'spendTime', label: '誰かと過ごす', desc: '知り合いや恋人と時間を過ごす', when: { minAge: 18, hasPeople: true }, cost: 2 },
+  { id: 'spend_time', kind: 'spendTime', label: '誰かと過ごす', desc: '恋人とのデートや、知り合いとの食事', when: { minAge: 18, hasPeople: true }, cost: 2 },
   { id: 'confess', kind: 'confess', label: '告白する', desc: '交際を申し込む', when: { minAge: 18, hasPeople: true } },
   { id: 'propose', kind: 'propose', label: 'プロポーズする', desc: '結婚を申し込む', when: { relationship: 'dating' } },
   { id: 'breakup', kind: 'breakup', label: '関係を終わらせる', desc: '別れる・離婚する', when: { relationship: 'any' } },
-  { id: 'hang_out', label: '友人と交流する', desc: '友人と食事や会話を楽しむ', when: { minAge: 18 }, tag: 'social', cost: 3, effects: { soc: [2, 4], happy: [2, 4] } },
+  { id: 'hang_out', label: '友人と飲み会に行く', desc: '友人と食事や会話を楽しむ', when: { minAge: 18 }, tag: 'social', cost: 1, effects: { soc: [2, 4], happy: [2, 4] } },
+  { id: 'fine_dining', label: '高級レストランで食事する', desc: '特別な日に、少し贅沢な食事をする', when: { minAge: 18 }, tag: 'rest', cost: 3, effects: { happy: [3, 5] } },
   { id: 'hobby', label: '趣味を楽しむ', desc: '好きなことに時間を使う', when: { minAge: 18 }, tag: 'rest', cost: 5, effects: { happy: [3, 5] } },
-  { id: 'travel', label: '旅行に行く', desc: '少し遠くへ出かける', when: { minAge: 18 }, tag: 'rest', cost: 20, effects: { happy: [5, 8], health: [0, 1], soc: [0, 1] } },
+  { id: 'travel', kind: 'travel', label: '旅行に行く', desc: '国内旅行か海外旅行を選ぶ。行き先は抽選', when: { minAge: 18 } },
+  { id: 'brand', label: 'ブランド品を買う', desc: '憧れの品を手に入れる。満足感は大きいが高価', when: { minAge: 18 }, tag: 'rest', cost: 30, effects: { happy: [4, 6], soc: [0, 1] } },
   { id: 'volunteer', label: '地域の活動に参加する', desc: '地域の人と関わる', when: { minAge: 18 }, tag: 'social', effects: { soc: [2, 3], happy: [1, 3] } },
-  {id:'gym', label:'ジムを契約する', desc:'今年分のみ・健康が上がる。自動更新なし',when:{minAge:18},cost:10,effects:{health:[5,5]},confirm:true},
-  {id:'checkup',label:'健康診断に行く',desc:'体の調子を確認する',when:{minAge:18},cost:1,effects:{health:[3,3]},confirm:true},
+  { id: 'gym', kind: 'contract', contracts: ['gym'], label: 'ジムを契約する（年間）', desc: '毎年更新。健康と運動能力が上がる。家計の画面でいつでも解約できる', when: { minAge: 18 } },
+  { id: 'lesson', kind: 'contract', contracts: 'lessons', label: '習い事を始める（年間）', desc: '語学・音楽・絵画・スポーツ・料理から選ぶ。毎年更新、いつでも解約できる', when: { minAge: 18 } },
+  { id: 'checkup', label: '健康診断に行く', desc: '体の調子を確認し、生活を見直す', when: { minAge: 18 }, tag: 'health', cost: 2, effects: { health: [3, 3] } },
   { id: 'treatment', kind: 'treatment', label: '治療を受ける', desc: '病院で治療を受ける', when: { ill: true }, cost: 10 },
 ];
 

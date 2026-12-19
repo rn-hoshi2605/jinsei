@@ -280,6 +280,11 @@ function playToEnd(seed, { romance = true, log = [] } = {}) {
         log.push({ age: s.player.age, id: a.id, success: s.lastResult.success });
         continue;
       }
+      if (a.options) {
+        const o = rng.pick(a.options.filter((x) => !x.disabled));
+        s = G.performAction(s, s.rev, a.id, { contractId: o.id, optionId: o.id }, rng);
+        continue;
+      }
       s = G.performAction(s, s.rev, a.id, {}, rng);
       log.push({ age: s.player.age, id: a.id, success: s.lastResult.success });
     } else {

@@ -110,7 +110,7 @@ test('休職中は仕事のイベント・行動が出ず、復職できる', ()
   s = act(s, 'resume', {}, createRng(1));
   assert.equal(s.player.job.leave, false);
   assert.ok(checkWhen(s, EVENTS.find((e) => e.id === 'work_bonus').when));
-  assert.equal(G.getActions(adultState({ savings: 50 })).find((a) => a.id === 'gym').confirm, true);
+  assert.equal(G.getActions(adultState({ savings: 50 })).find((a) => a.id === 'gym').minCost, 10);
 });
 
 test('場面イベント: ルール表とマスタの整合', () => {
@@ -149,9 +149,11 @@ test('日課: 生活方針の能力が伸び、年表の既定表示からは外
   assert.ok(s.player.stats.art > before || s.routine.key !== 'art');
   assert.equal(s.timeline.at(-1).type, 'routine');
   const html = lifeView(s, 'timeline', { running: false, speed: 1 });
-  assert.ok(html.includes('日々の過ごし方も表示（1件）'));
+  assert.ok(html.includes('日常の行動（1）'));
   assert.ok(!html.slice(html.indexOf('<ol class="timeline">')).includes(s.routine.text));
-  assert.ok(lifeView(s, 'timeline', { showDaily: true }).includes('aria-pressed="true"'));
+  const daily = lifeView(s, 'timeline', { tlFilter: 'daily' });
+  assert.ok(daily.includes('aria-pressed="true" >✓ 日常の行動') || daily.includes('✓ 日常の行動'));
+  assert.ok(daily.slice(daily.indexOf('<ol class="timeline">')).includes(s.routine.text));
   assert.ok(timelineList(s.timeline).includes(s.routine.text));
 });
 

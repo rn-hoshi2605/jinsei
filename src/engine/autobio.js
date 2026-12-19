@@ -116,6 +116,6 @@ export function autobiography(state) {
   if (birth) lines.push(`${p.name}は、${strip(birth.text)}。`);
   lines.push(...body.map((b) => b[1]));
   if (!dating.length && p.age >= 25) lines.push('誰かと交際することはなく、自分のペースで日々を過ごした。');
-  if (state.death) lines.push(`${state.death.age}歳で生涯を閉じた。最後の貯金は${yen(p.savings)}だった。`);
+  if (state.death) lines.push(`${state.death.age}歳で生涯を閉じた${state.death.cause ? `（死因：${state.death.cause}）` : ''}。最後の貯金は${yen(p.savings)}だった。`);
   return lines;
 }

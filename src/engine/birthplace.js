@@ -36,9 +36,14 @@ export function drawJapanBirthplace(rng) {
   return { text: `日本・${m.pref}${m.name}`, basis: JP_WEIGHTED ? 'births' : 'uniform', region: JP_KIND_REGION[m.kind] };
 }
 
+/** 国内の地域の一覧（地名マスタにない国は空） */
+export function worldPlaces(country) {
+  return world[WORLD_NAME_ALIASES[country.nameJa] || country.nameJa] || [];
+}
+
 /** 海外の出生地。戻り値: { text, basis }（basis: 'uniform' / 'country'＝地域の一覧なし） */
 export function drawWorldBirthplace(country, rng) {
-  const places = world[WORLD_NAME_ALIASES[country.nameJa] || country.nameJa];
-  if (!places?.length) return { text: country.nameJa, basis: 'country' };
+  const places = worldPlaces(country);
+  if (!places.length) return { text: country.nameJa, basis: 'country' };
   return { text: `${country.nameJa}・${rng.pick(places)}`, basis: 'uniform' };
 }

@@ -11,7 +11,10 @@ const seedParam = new URLSearchParams(location.search).get('seed');
 const rng = createRng(seedParam !== null && seedParam !== '' ? Number(seedParam) : undefined);
 
 const ui = {
-  running: false, speed: 1, expanded: false, showDaily: false, notice: null,
+  // running は「自動進行したい」というユーザーの意思。ポップアップ表示中・他のタブ・画面非表示の間は
+  // 進めないが、running 自体は変えない（閉じれば元の速度で再開する）。止めるのはユーザーの一時停止・死亡・保存エラーだけ。
+  running: false, speed: 1, expanded: false, tlFilter: 'all', notice: null, doneHiddenAge: null, backTo: 'title',
+  ticking: false, tickAt: 0,
   screen: 'title',
   tab: 'actions',
   current: null,
@@ -27,21 +30,48 @@ const ui = {
 
 const app = document.getElementById('app');
 
+/** まだ確認していない、必ず見せる結果（state に保存されるので、再読み込みしても同じ結果を表示する） */
+function unseenResult() {
+  const r = ui.current?.lastResult;
+  return ui.screen === 'life' && r && r.show && !r.seen ? r : null;
+}
+
+/** 表示中のシート。優先順：確認・メニュー等 → 未確認の結果 → 年のまとめ → 未決の選択 */
 function currentSheet() {
-  if (ui.sheets.length) return ui.sheets[0];
+  const top = ui.sheets[0];
+  if (top && top.type !== 'summary') return top;
+  if (unseenResult()) return { type: 'result', fromState: true };
+  if (top) return top;
   if (ui.screen === 'life' && ui.current?.pending) return { type: 'pending' };
   return null;
 }
 
-let timer;
-function schedule(){
+// 自動進行のタイマー。1つだけ持ち、同じ rev・速度の間は作り直さない（年齢の二重加算・イベントの重複を防ぐ）
+const TICK_MS = 5000;
+let timer = null;
+let timerKey = '';
+function canTick() {
+  const s = ui.current;
+  return ui.running && ui.screen === 'life' && !!s && s.phase === 'actions' && !s.pending && !ui.saveError
+    && !document.hidden && !ui.busy && !currentSheet() && ui.tab === 'actions';
+}
+function schedule() {
+  if (ui.current?.phase === 'ended' || ui.saveError) ui.running = false;
+  const key = canTick() ? `${ui.current.rev}:${ui.speed}` : '';
+  ui.ticking = !!key;
+  if (key && key === timerKey && timer) return;
   clearTimeout(timer);
-  if(ui.saveError||document.hidden||ui.screen!=='life'||ui.current?.phase==='ended')ui.running=false;
-  if(ui.running&&!ui.busy&&!currentSheet()&&ui.tab==='actions'){
-    timer=setTimeout(()=>{
-      if(ui.running&&!ui.busy&&!document.hidden&&!currentSheet()&&ui.tab==='actions')handlers['next-year']();
-    },5000/ui.speed);
-  }
+  timer = null;
+  timerKey = key;
+  if (!key) return;
+  ui.tickAt = Date.now();
+  const rev = ui.current.rev;
+  timer = setTimeout(() => {
+    timer = null;
+    timerKey = '';
+    if (canTick() && ui.current.rev === rev) handlers['next-year']();
+    else render();
+  }, TICK_MS / ui.speed);
 }
 function render() {
   schedule();
@@ -75,9 +105,19 @@ function dialog(title, lines, opts = {}) {
   render();
 }
 
+// 保存が終わらないまま操作できなくなるのを防ぐ（10秒で失敗として扱い、エラーを表示する）
+const SAVE_TIMEOUT_MS = 10000;
+function withTimeout(promise) {
+  let t;
+  const limit = new Promise((_, reject) => {
+    t = setTimeout(() => reject(new Error('保存が10秒以内に終わりませんでした')), SAVE_TIMEOUT_MS);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(t));
+}
+
 async function persist(state) {
   try {
-    ui.savedAt = await store.writeState(state);
+    ui.savedAt = await withTimeout(store.writeState(state));
     ui.saveError = null;
     return true;
   } catch (e) {
@@ -117,10 +157,13 @@ function importantYear(state) {
   return state.phase === 'ended' || !!state.lastYearSummary?.important?.length;
 }
 
-/** 年末のまとめ。自動進行中は、死亡など大切な出来事があった年だけ表示して停止する */
+/**
+ * 年末のまとめ。自動進行中は、家族の死亡など大切な出来事があった年だけ表示する。
+ * 表示中は進まず、閉じると自動進行を再開する（running は変えない）。本人の死亡で自動進行は終わる。
+ */
 function showSummary(next) {
-  if (ui.running && !importantYear(next)) return;
-  if (importantYear(next)) ui.running = false;
+  if (next.phase === 'ended') ui.running = false;
+  else if (ui.running && !importantYear(next)) return;
   ui.sheets.push({ type: 'summary' });
 }
 
@@ -187,6 +230,7 @@ function existingDesc() {
 }
 
 const PREVIEW_KINDS = new Set(['promotion', 'qualExam', 'treatment', 'propose', 'quit', 'retire', 'breakup']);
+const OPTION_KINDS = new Set(['contract', 'travel']);
 const TARGET_KINDS = new Set(['spendTime', 'confess', 'enroll']);
 
 const handlers = {
@@ -195,7 +239,33 @@ const handlers = {
   status(id){mutate(s=>G.setStatus(s,s.rev,id))},
   policy(id){mutate(s=>G.setPolicy(s,s.rev,id))},
   expand(){ui.expanded=true;render()},
-  'toggle-daily'() { ui.showDaily = !ui.showDaily; render(); },
+  'tl-filter'(id) { ui.tlFilter = id; render(); },
+  back() { setScreen(ui.backTo || 'title'); },
+  'done-back'() { ui.doneHiddenAge = ui.current?.player.age ?? null; render(); window.scrollTo(0, 0); },
+  'show-done'() { ui.doneHiddenAge = null; render(); },
+  async 'ack-result'(mode) {
+    const top = currentSheet();
+    if (top?.fromState) {
+      await mutate((s) => G.acknowledgeResult(s, s.rev, s.lastResult.id));
+    } else {
+      ui.sheets.shift();
+    }
+    if (mode === 'play') ui.running = true;
+    if (mode === 'back') { ui.doneHiddenAge = ui.current?.player.age ?? null; window.scrollTo(0, 0); }
+    if (mode === 'next' && !currentSheet() && !ui.busy) { handlers['next-year'](); return; }
+    render();
+  },
+  'cancel-contract'(id) {
+    dialog('年間契約の解約', ['解約しても、支払い済みの今年の分は戻りません。来年からの支払いがなくなります。行動回数は使いません。'], { okAct: 'cancel-contract-ok', okLabel: '解約する', danger: true, contractId: id });
+  },
+  'cancel-contract-ok'() {
+    const id = ui.sheets.shift().contractId;
+    mutate((s) => G.cancelContract(s, s.rev, id));
+  },
+  'do-option'(optionId) {
+    const top = ui.sheets.shift();
+    doAction(top.actionId, { contractId: optionId, optionId });
+  },
   'new-life'() {
     ui.draft = generateBirth(rng);
     setScreen('birth');
@@ -239,6 +309,7 @@ const handlers = {
     finishImport(ui.pendingImport);
   },
   settings() {
+    if (ui.screen !== 'settings') ui.backTo = ui.screen === 'life' && ui.current ? 'life' : 'title';
     setScreen('settings');
   },
   'to-title'() {
@@ -252,7 +323,7 @@ const handlers = {
     render();
   },
   tab(arg) {
-    ui.tab = arg; if(arg!=='actions')ui.running=false;
+    ui.tab = arg;
     render();
   },
   'close-sheet'() {
@@ -264,10 +335,13 @@ const handlers = {
     if (!a || !a.enabled) return;
     if (a.kind === 'jobSearch') {
       mutate((s) => G.viewJobs(s, s.rev, rng), () => ui.sheets.unshift({ type: 'jobs' }));
+    } else if (OPTION_KINDS.has(a.kind)) {
+      ui.sheets.unshift({ type: 'options', actionId: id });
+      render();
     } else if (TARGET_KINDS.has(a.kind)) {
       ui.sheets.unshift({ type: 'targets', actionId: id });
       render();
-    } else if (PREVIEW_KINDS.has(a.kind)) {
+    } else if (PREVIEW_KINDS.has(a.kind) || a.cost > 0) {
       ui.sheets.unshift({ type: 'confirm-action', actionId: id });
       render();
     } else {
@@ -293,11 +367,12 @@ const handlers = {
       (s) => G.resolvePending(s, s.rev, s.pending.id, optionId, rng),
       (before, next) => {
         const done = yearFinished(before, next);
-        if (ui.running && next.phase !== 'ended' && !(done && importantYear(next))) {
-          ui.notice = next.lastResult?.text;
-          return;
+        const r = next.lastResult;
+        // 成功・失敗のある結果は state から必ず表示する（unseenResult）。それ以外は、自動進行中は一言だけ表示
+        if (r && !r.show) {
+          if (ui.running && next.phase !== 'ended') ui.notice = r.text;
+          else ui.sheets.push({ type: 'result' });
         }
-        ui.sheets.push({ type: 'result' });
         if (done) showSummary(next);
       },
     );
@@ -336,8 +411,9 @@ const handlers = {
   },
 };
 
+// 行動の結果は state.lastResult（show: true）として保存され、確認するまで表示される
 function doAction(id, params) {
-  mutate((s) => G.performAction(s, s.rev, id, params, rng), () => ui.sheets.push({ type: 'result' }));
+  mutate((s) => G.performAction(s, s.rev, id, params, rng));
 }
 
 app.addEventListener('click', (ev) => {
@@ -345,8 +421,8 @@ app.addEventListener('click', (ev) => {
   if (!el || el.disabled || ui.busy) return;
   if (el.dataset.act === 'action') {
     const a = G.getActions(ui.current).find((x) => x.id === el.dataset.arg);
-    if (a?.enabled && a.confirm) {
-      const line = typeof a.confirm === 'string' ? a.confirm : `費用 ${a.cost}万円`;
+    if (a?.enabled && typeof a.confirm === 'string') {
+      const line = a.confirm;
       dialog(a.label, [a.desc, line], { okAct: 'confirm-care', okLabel: '実行する', actionId: a.id });
       return;
     }
@@ -382,8 +458,10 @@ app.addEventListener('change', async (ev) => {
 // 終了時（画面を離れるとき）にも保存する
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    ui.running = false;
+    // 非表示の間は進めない（running はそのまま。戻ると元の速度で再開）
     clearTimeout(timer);
+    timer = null;
+    timerKey = '';
     if (ui.current && !ui.busy) store.writeState(ui.current).then((at) => { ui.savedAt = at; }).catch(() => {});
   } else render();
 });

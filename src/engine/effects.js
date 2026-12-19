@@ -46,6 +46,8 @@ export function applyEffects(state, effects = {}, rng, ctx = {}) {
     p.stats[k] = clampStat(p.stats[k] + d);
   }
   if (effects.examPrep) p.examPrep += rangeRoll(effects.examPrep, rng);
+  // 資格スクール: 今年と来年の資格試験の合格確率を上げる
+  if (effects.qualBonus) p.qualBonus = { value: effects.qualBonus, untilAge: p.age + 1 };
   if (effects.performance) p.performance = Math.min(60, p.performance + rangeRoll(effects.performance, rng));
   if (effects.money) applyExtra(state, ctx.label || '支出', -scaleCost(state, Math.abs(effects.money)));
   if (effects.income) applyExtra(state, ctx.label || '臨時収入', scaleIncome(state, effects.income) || 1);

@@ -27,8 +27,12 @@ import {
 import {
   applyEffects, pickRandomEvent, eventContext, fillText, eventOptions, resolveEventChoice, eventById,
 } from './effects.js';
-import { deathProbability, deathCause, yearlyHealthDrift } from './mortality.js';
+import { deathProbability, pickDeathCause, yearlyHealthDrift } from './mortality.js';
 import { newYear } from './birth.js';
+import { contractOptions, startContract, endContract, renewContracts, hasContract } from './contracts.js';
+import { travelOptions, drawDestination, travelEpisode } from './travel.js';
+import { RESULT_DEFS } from '../data/results.js';
+import { JOBS } from '../data/jobs.js';
 
 export class GameError extends Error {
   constructor(code, message) {
@@ -72,7 +76,12 @@ export function getActions(state) {
   const out = [];
   for (const def of ACTIONS) {
     if (!checkWhen(state, def.when)) continue;
-    const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, confirm: def.confirm || null, cost: def.cost ? scaleCost(state, def.cost) : 0, enabled: true, reason: null };
+    const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, confirm: def.confirm || null, cost: def.cost ? scaleCost(state, def.cost) : 0, effects: def.effects || null, enabled: true, reason: null };
+    if (def.kind === 'contract' || def.kind === 'travel') {
+      const opts = actionOptions(state, def.id);
+      item.options = opts;
+      item.minCost = Math.min(...opts.map((o) => o.cost ?? o.fee));
+    }
     if (def.kind === 'jobSearch') {
       item.canApply = state.year.actionsLeft > 0;
       if (!item.canApply) item.note = '行動回数が残っていないため、応募は来年から';
@@ -83,6 +92,10 @@ export function getActions(state) {
     if (item.enabled && item.cost && p.savings < item.cost) {
       item.enabled = false;
       item.reason = `貯金が足りない（${yen(item.cost)}必要）`;
+    }
+    if (item.enabled && item.options && !item.options.some((o) => !o.disabled)) {
+      item.enabled = false;
+      item.reason = item.options.every((o) => o.reason === '契約中') ? 'すべて契約中' : `貯金が足りない（${yen(item.minCost)}から）`;
     }
     if (item.enabled) {
       let chk = null;
@@ -120,6 +133,32 @@ export function getActions(state) {
     out.push(item);
   }
   return out;
+}
+
+/** 選択肢のある行動（年間契約・旅行）の選択肢。費用は国の物価係数を反映済み */
+export function actionOptions(state, actionId) {
+  const def = actionById(actionId);
+  if (!def) return [];
+  if (def.kind === 'contract') return contractOptions(state, def).map((o) => ({ ...o, cost: o.fee, annual: true }));
+  if (def.kind === 'travel') return travelOptions(state);
+  return [];
+}
+
+/** 年間契約の解約（行動回数を使わない・返金なし） */
+export function cancelContract(state, rev, contractId) {
+  const s = begin(state, rev);
+  if (s.phase !== 'actions') throw new GameError('phase', '今は解約できません。');
+  if (!hasContract(s, contractId)) throw new GameError('unavailable', 'この契約はありません。');
+  endContract(s, contractId, '解約した');
+  return commit(s);
+}
+
+/** 結果を確認した（同じ結果を二度表示しない。再抽選はしない） */
+export function acknowledgeResult(state, rev, resultId) {
+  const s = begin(state, rev);
+  if (!s.lastResult || s.lastResult.id !== resultId) throw new GameError('stale', 'この結果はすでに確認済みです。');
+  s.lastResult.seen = true;
+  return commit(s);
 }
 
 export function treatmentChance(state) {
@@ -202,7 +241,8 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       if (!view.eligible) throw new GameError('disabled', view.reasons.join('、'));
       listing.applied = true;
       p.applications++;
-      res.title = `${listing.title}に応募`;
+      res.key = 'job';
+      res.label = listing.title;
       if (roll(view.pct)) {
         addTimeline(s, 'job_offer', `${listing.title}に応募し、内定を得た。`, { jobId: listing.jobId });
         res.text = `${listing.title}（提示年収${yen(listing.salary)}）から内定が出た。承諾するか辞退するかを選ぶ。`;
@@ -221,10 +261,36 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       }
       break;
     }
+    case 'contract': {
+      const opt = actionOptions(s, actionId).find((o) => o.id === params.contractId);
+      if (!opt) throw new GameError('unavailable', '契約が見つかりません。');
+      if (opt.disabled) throw new GameError('disabled', opt.reason);
+      const out = startContract(s, opt.id, rng);
+      res.title = `${opt.label}を年間契約`;
+      res.notes = out.notes;
+      res.text = `${opt.label}と年間契約し、1年分の${yen(out.fee)}を支払った。来年からは年の初めに自動で更新される（家計の画面からいつでも解約できる）。`;
+      break;
+    }
+    case 'travel': {
+      const opt = travelOptions(s).find((o) => o.id === params.optionId);
+      if (!opt) throw new GameError('unavailable', '旅行の種類が見つかりません。');
+      if (opt.disabled) throw new GameError('disabled', opt.reason);
+      const dest = drawDestination(s, opt.id, rng);
+      applyExtra(s, `${opt.label}（${dest.text}）`, -opt.cost, 'travel');
+      res.notes = applyEffects(s, opt.effects, rng, { label: opt.label });
+      const ep = travelEpisode(opt.id, dest.place || dest.country, rng);
+      addTimeline(s, 'travel', `${opt.label}で${dest.text}へ行った。${ep}`);
+      res.title = `${opt.label}の思い出`;
+      res.travel = { destination: dest.text, cost: opt.cost, episode: ep };
+      res.text = `${dest.text}へ${opt.label}に出かけた（費用${yen(opt.cost)}）。${ep}`;
+      break;
+    }
     case 'qualExam': {
       pay();
       const ch = qualExamChance(s);
       const ql = QUALIFICATIONS[def.qual].label;
+      res.key = 'qualExam';
+      res.label = ql;
       if (roll(ch.pct)) {
         p.quals.push(def.qual);
         p.examPrep = 0;
@@ -240,7 +306,8 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       const opt = adultCourseOptions(s).find((o) => o.id === params.courseId);
       if (!opt || opt.disabled) throw new GameError('disabled', opt ? opt.reason : '課程が見つかりません。');
       const label = SCHOOLS[opt.id].label;
-      res.title = `${label}を受験`;
+      res.key = 'enroll';
+      res.label = label;
       if (roll(opt.pct)) {
         if (p.job) {
           addTimeline(s, 'quit', `進学のため${p.job.title}を退職した。`);
@@ -255,6 +322,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       break;
     }
     case 'promotion': {
+      res.key = 'promotion';
       const ch = promotionChance(s);
       if (roll(ch.pct)) {
         applyRank(p.job, p.job.rank + 1);
@@ -305,7 +373,8 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       const chk = confessCheck(s, person);
       if (!chk.ok) throw new GameError('disabled', chk.reason);
       const ch = confessChance(s, person);
-      res.title = `${person.name}に告白`;
+      res.key = 'confess';
+      res.label = person.name;
       if (roll(ch.pct)) {
         startDating(s, person);
         p.stats.happy = clampStat(p.stats.happy + 6);
@@ -321,7 +390,8 @@ export function performAction(state, rev, actionId, params = {}, rng) {
     case 'propose': {
       const pt = partner(s);
       const ch = proposeChance(s);
-      res.title = `${pt.name}にプロポーズ`;
+      res.key = 'propose';
+      res.label = pt.name;
       if (roll(ch.pct)) {
         marry(s, pt);
         p.stats.happy = clampStat(p.stats.happy + 8);
@@ -341,6 +411,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       break;
     }
     case 'treatment': {
+      res.key = 'treatment';
       pay();
       const ch = treatmentChance(s);
       if (roll(ch.pct)) {
@@ -360,6 +431,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
 
   s.year.actionsLeft -= 1;
   s.year.actionLog.push(actionId);
+  res.show = true;
   finishResult(s, res, before);
   return commit(s);
 }
@@ -377,18 +449,39 @@ function offerNote(state, listing) {
 
 const FLAVOR = {
   leave:'仕事を休むことにした。',resume:'職場に戻った。',
-  gym:'ジムを1年契約した。',checkup:'健康診断を受けた。',drawing:'絵を描いた。',
+  checkup:'健康診断を受けた。結果を見て、生活を見直すきっかけになった。',drawing:'絵を描いた。',
+  fine_dining:'高級レストランで、ゆっくりと食事を楽しんだ。',brand:'前から欲しかったブランド品を買った。',
+  qual_school:'資格スクールに通い、試験に向けて勉強した。',
   picture_books: '家族に絵本を読んでもらった。', play_outside: '外で思いきり遊んだ。', family_play: '家族とゆっくり遊んだ。',
   park_friends: '公園で友だちと遊んだ。', study: '机に向かって勉強した。', reading: '本を読んで過ごした。',
   play_friends: '友だちと遊んだ。', sports: '体を動かした。', career_talk: '先生や家族に進路を相談した。',
   exam_prep: '受験に向けて勉強した。', teen_job: 'アルバイトをした。', rest: 'ゆっくり休んだ。', self_study: '仕事や将来に向けて勉強した。',
-  work_hard: '仕事に打ち込んだ。', hang_out: '友人と食事をした。', hobby: '趣味を楽しんだ。', travel: '旅行に出かけた。', volunteer: '地域の活動に参加した。',
+  work_hard: '仕事に打ち込んだ。', hang_out: '友人と飲みに行き、近況を語り合った。', hobby: '趣味を楽しんだ。', travel: '旅行に出かけた。', volunteer: '地域の活動に参加した。',
 };
 const flavorText = (id) => FLAVOR[id] || '';
 
+/**
+ * 結果を state.lastResult に記録する。抽選は結果を作る前に1回だけ行い、ここでは記録だけをする
+ * （再表示やアプリの再起動で抽選し直すことはない）。
+ * 成功・失敗のある挑戦（success が null でない）は mustShow: 自動進行中でも必ず結果を表示し、確認するまで次へ進めない。
+ */
 function finishResult(s, res, before) {
   const diff = diffSnapshots(before, snapshot(s));
-  s.lastResult = { ...res, ...diff, age: s.player.age, actionsLeft: s.year?.actionsLeft ?? 0 };
+  const judged = res.success !== null && res.success !== undefined;
+  const def = judged ? RESULT_DEFS[res.key || 'event'] : null;
+  const meta = {};
+  if (def) {
+    const fill = (t) => t.replace('{label}', res.label || res.title);
+    meta.title = res.key ? fill(def.title) : res.title;
+    meta.headline = res.success ? def.success : def.failure;
+    meta.pctLabel = def.pctLabel;
+    meta.hints = def.hints[res.success ? 'success' : 'failure'] || [];
+  }
+  s.lastResult = {
+    ...res, ...meta, ...diff,
+    id: nextId(s, 'r'), mustShow: judged, show: !!res.show || judged, seen: false,
+    age: s.player.age, actionsLeft: s.year?.actionsLeft ?? 0,
+  };
 }
 
 // ───────────────────────── 年の進行
@@ -518,10 +611,10 @@ function settle(s, rng, opts) {
   const q = deathProbability(p.age, p.stats.health, p.ill);
   const summary = { age: p.age, notes: s.yearNotes, ledger, important: s.yearImportant || [] };
   if (!opts.forceSurvive && rng.next() < q) {
-    const cause = deathCause(p.age, p.ill, rng);
+    const c = pickDeathCause(rng, { age: p.age, ill: p.ill, history: s.timeline.some((t) => t.type === 'illness'), health: p.stats.health, region: s.region });
     s.phase = 'ended';
-    s.death = { age: p.age, cause };
-    addTimeline(s, 'death', `${p.age}歳で生涯を閉じた（${cause}）。`);
+    s.death = { age: p.age, cause: c.label, causeId: c.id, causeGroup: c.group };
+    addTimeline(s, 'death', `${p.age}歳で生涯を閉じた（死因：${c.label}）。`, { causeId: c.id });
     s.pending = null;
     s.endQueue = [];
     s.lastYearSummary = summary;
@@ -537,6 +630,8 @@ function settle(s, rng, opts) {
   s.yearNotes = [];
   s.yearImportant = [];
   s.year = newYear(s);
+  const renew = renewContracts(s, rng);
+  if (renew.length) summary.notes = [...summary.notes, ...renew];
   s.phase = 'actions';
 }
 
@@ -551,17 +646,22 @@ function updateFamily(s, rng, opts) {
     if (!opts.forceSurvive && rng.next() < deathProbability(f.age, otherHealth(f.age) + (f.caredAge === p.age ? 5 : 0))) {
       f.alive = false;
       f.deathAge = f.age;
-      addTimeline(s, 'family_death', `${f.label}（${f.name}）が${f.age}歳で亡くなった。`);
-      s.yearNotes.push(`${f.label}が亡くなった。`);
-      (s.yearImportant ||= []).push(`${f.label}が亡くなった。`);
+      const c = pickDeathCause(rng, { age: f.age, health: otherHealth(f.age), region: s.region });
+      f.deathCause = c.label;
+      addTimeline(s, 'family_death', `${f.label}（${f.name}）が${f.age}歳で亡くなった（死因：${c.label}）。`, { who: f.relation });
+      s.yearNotes.push(`${f.label}が亡くなった（${c.label}）。`);
+      (s.yearImportant ||= []).push(`${f.label}（${f.name}）が${f.age}歳で亡くなった（死因：${c.label}）。`);
       p.stats.happy = clampStat(p.stats.happy - 8);
       continue;
     }
     if (f.relation === 'sibling') {
       if (f.age === 6 && !f.jobId) f.jobTitle = '学生';
       if (f.age === 20 && !f.jobId) {
-        f.jobId = 'company_employee';
-        f.jobTitle = '一般事務員';
+        const job = siblingJob(rng);
+        f.jobId = job.id;
+        f.jobTitle = job.title;
+        addTimeline(s, 'family_job', `${f.label}（${f.name}）が${job.title}として働き始めた。`, { who: f.relation });
+        s.yearNotes.push(`${f.label}が${job.title}として働き始めた。`);
       }
       continue;
     }
@@ -569,6 +669,7 @@ function updateFamily(s, rng, opts) {
       f.retired = true;
       f.income = Math.max(1, Math.round(f.income * 0.45));
       f.jobTitle = '年金生活';
+      addTimeline(s, 'family_retire', `${f.label}（${f.name}）が${f.age}歳で仕事を引退した。`, { who: f.relation });
       s.yearNotes.push(`${f.label}が仕事を引退した。`);
     } else if (f.income > 0 && !f.retired) {
       f.income = Math.max(1, Math.round(f.income * (0.97 + rng.next() * 0.09)));
@@ -576,9 +677,17 @@ function updateFamily(s, rng, opts) {
       f.jobId = 'company_employee';
       f.jobTitle = '一般事務員';
       f.income = Math.max(1, scaleIncome(s, 380));
+      addTimeline(s, 'family_job', `${f.label}（${f.name}）が新しい仕事に就いた。`, { who: f.relation });
       s.yearNotes.push(`${f.label}が新しい仕事に就いた。`);
     }
   }
+}
+
+// きょうだいが働き始めるときの職業（職業マスタのうち、学歴や資格の条件がないもの）
+function siblingJob(rng) {
+  const pool = JOBS.filter((j) => j.req && !j.req.edu && !j.req.qual && j.id !== 'part_time' && (j.req.minAge || 0) <= 20);
+  const j = pool.length ? rng.pick(pool) : null;
+  return j ? { id: j.id, title: j.title } : { id: 'company_employee', title: '一般事務員' };
 }
 
 function updatePeople(s, rng, opts) {
@@ -587,6 +696,10 @@ function updatePeople(s, rng, opts) {
     if (x.age >= 65 && x.income > 0 && x.jobTitle !== '引退') {
       x.income = Math.round(x.income * 0.45);
       x.jobTitle = '引退';
+      if (x.status === 'dating' || x.status === 'married') {
+        addTimeline(s, 'partner_retire', `${x.name}が仕事を引退した。`, { personId: x.id });
+        s.yearNotes.push(`${x.name}が仕事を引退した。`);
+      }
     }
     const active = x.status === 'dating' || x.status === 'married';
     if (active && !opts.forceSurvive && rng.next() < deathProbability(x.age, otherHealth(x.age))) {
@@ -595,9 +708,11 @@ function updatePeople(s, rng, opts) {
       x.endAge = s.player.age;
       x.endReason = '死別';
       s.partnerId = null;
-      addTimeline(s, 'bereavement', `${x.name}が${x.age}歳で亡くなった。`, { personId: x.id });
-      s.yearNotes.push(`${x.name}が亡くなった。`);
-      (s.yearImportant ||= []).push(`${x.name}が亡くなった。`);
+      const c = pickDeathCause(rng, { age: x.age, health: otherHealth(x.age), region: s.region });
+      x.deathCause = c.label;
+      addTimeline(s, 'bereavement', `${x.name}が${x.age}歳で亡くなった（死因：${c.label}）。`, { personId: x.id });
+      s.yearNotes.push(`${x.name}が亡くなった（${c.label}）。`);
+      (s.yearImportant ||= []).push(`${x.name}が${x.age}歳で亡くなった（死因：${c.label}）。`);
       s.player.stats.happy = clampStat(s.player.stats.happy - 12);
     }
   }
@@ -639,6 +754,8 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
       const tried = [...pd.ctx.tried];
       if (SCHOOLS[optionId] && r) {
         const label = SCHOOLS[optionId].label;
+        res.key = 'exam';
+        res.label = optionId === 'high' ? '第一志望の高校' : label;
         if (r.success) {
           addTimeline(s, 'exam_pass', `${optionId === 'high' ? '第一志望の高校' : label}に合格した。`);
           enrollSchool(s, optionId);
@@ -668,6 +785,7 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
     case 'scene': res.text=respond(s,pd,opt);break;
     case 'event': {
       const ev = eventById(pd.eventId);
+      if (r) res.label = pd.title;
       const out = resolveEventChoice(s, ev, optionId, pd.ctx, rng, r);
       res.text = out.text;
       res.notes = out.notes;

@@ -91,6 +91,7 @@ export function qualExamChance(state) {
   const factors = [{ label: '基本', value: 8 }, { label: `知力（${p.stats.int}）`, value: Math.round(p.stats.int * 0.6) }];
   const prep = Math.min(15, Math.round(p.examPrep));
   if (prep) factors.push({ label: '勉強の蓄積', value: prep });
+  if (p.qualBonus && p.age <= p.qualBonus.untilAge) factors.push({ label: '資格スクール', value: p.qualBonus.value });
   const raw = factors.reduce((s, f) => s + f.value, 0);
   return { pct: clampPct(Math.max(3, Math.min(95, raw))), factors };
 }

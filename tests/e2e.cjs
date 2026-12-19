@@ -55,14 +55,55 @@ async function clickAct(page, act, arg) {
   await settle(page);
 }
 
+/** 結果シートを確認する（終了案内のときは「生活画面に戻る」） */
+async function ackResult(page) {
+  const a = page.locator('.sheet [data-act="ack-result"][data-arg=""], .sheet [data-act="ack-result"][data-arg="back"]');
+  if (await a.count()) {
+    await a.first().click();
+    await settle(page);
+    return true;
+  }
+  return false;
+}
+
 async function closeSheets(page) {
   for (let i = 0; i < 8; i++) {
+    if (await ackResult(page)) continue;
     const c = page.locator('.sheet [data-act="close-sheet"]');
     if (await c.count()) {
       await c.first().click();
       await settle(page);
     } else break;
   }
+}
+
+/** シートの下にあるボタンも押す（自動進行の一時停止など） */
+async function forceAct(page, act, arg) {
+  await page.evaluate(([a, g]) => {
+    const sel = g !== undefined ? `[data-act="${a}"][data-arg="${g}"]` : `[data-act="${a}"]`;
+    document.querySelector(sel).click();
+  }, [act, arg === undefined ? undefined : String(arg)]);
+  await settle(page);
+}
+
+async function hudSavings(page) {
+  const t = await page.locator('.hud-grid').innerText();
+  return t.match(/貯金\s*([\-0-9,億万円]+)/)[1];
+}
+
+async function actionsLeft(page) {
+  return Number((await page.locator('.actions-left strong').innerText()).trim());
+}
+
+/** 次に年齢が変わるまでの時間（ms）。選択・結果は答えながら待つ */
+async function nextAgeChange(page, limit) {
+  const a = await age(page);
+  const t = Date.now();
+  while ((await age(page)) === a && Date.now() - t < limit) {
+    await answerPending(page);
+    await page.waitForTimeout(50);
+  }
+  return (await age(page)) === a ? null : Date.now() - t;
 }
 
 async function noHorizontalScroll(page, label) {
@@ -80,6 +121,7 @@ async function playLabel(page) {
 
 /** 自動進行中に出た選択（場面・イベント）は先頭の選択肢で答える */
 async function answerPending(page) {
+  if (await ackResult(page)) return true;
   const r = page.locator('.sheet [data-act="resolve"]:not([disabled])');
   if (await r.count()) {
     await r.first().click();
@@ -200,6 +242,10 @@ function idbPut(page, rec) {
     await page.setInputFiles('#import-file', pendingFile);
     await page.waitForSelector('.sheet [data-act="import-ok"]');
     await clickAct(page, 'import-ok');
+    // 応募の結果（採用・採用確率）を先に表示し、確認すると内定の返事に進む
+    await page.waitForSelector('.sheet .verdict');
+    assert.match(await page.locator('.sheet').innerText(), /【看護師の採用結果】[\s\S]*内定が出ました[\s\S]*採用確率/);
+    await clickAct(page, 'ack-result');
     await page.waitForSelector('.sheet [data-act="resolve"]');
     assert.match(await page.locator('.sheet').innerText(), /内定の返事/);
     if (shots) await page.screenshot({ path: path.join(shots, 'offer.png') });
@@ -282,6 +328,7 @@ function idbPut(page, rec) {
         await settle(page);
         continue;
       }
+      if (await ackResult(page)) continue;
       if (await page.locator('.sheet [data-act="close-sheet"]').count()) {
         await page.locator('.sheet [data-act="close-sheet"]').first().click();
         await settle(page);
@@ -298,7 +345,7 @@ function idbPut(page, rec) {
   });
 
 
-  await step('v1.1 自動進行: 再生・5倍速・一時停止・タブ切替で停止（375px）', async () => {
+  await step('v1.1 自動進行: 再生・5倍速・一時停止・タブ切替中は進まず、戻ると再開（375px）', async () => {
     await clickAct(page, 'new-life');
     await clickAct(page, 'confirm-birth');
     if (await page.locator('.sheet [data-act="confirm-birth-ok"]').count()) await clickAct(page, 'confirm-birth-ok');
@@ -332,15 +379,23 @@ function idbPut(page, rec) {
     if (shots) await page.screenshot({ path: path.join(shots, 'life-auto.png'), fullPage: true });
     await clickAct(page, 'play');
     await clickAct(page, 'tab', 'people');
+    const ap = await age(page);
+    await page.waitForTimeout(1600);
+    assert.equal(await age(page), ap, '他のタブを見ている間は進まない');
     await clickAct(page, 'tab', 'actions');
-    assert.equal(await playLabel(page), '▶ 再生', 'タブを切り替えると停止');
+    assert.equal(await playLabel(page), 'Ⅱ 一時停止', 'タブを戻ると自動進行の状態を保っている');
+    const t1 = Date.now();
+    while ((await age(page)) === ap && Date.now() - t1 < 6000) { await answerPending(page); await page.waitForTimeout(150); }
+    assert.ok((await age(page)) > ap, 'タブを戻ると再開する');
+    await clickAct(page, 'play');
+    assert.equal(await playLabel(page), '▶ 再生');
     await clickAct(page, 'tab', 'timeline');
     await noHorizontalScroll(page, '年表');
     if (shots) await page.screenshot({ path: path.join(shots, 'timeline.png') });
     await clickAct(page, 'tab', 'actions');
   });
 
-  await step('v1.1 画面を隠すと一時停止して保存する', async () => {
+  await step('v1.1 画面を隠すと進まず保存し、戻ると元の状態で再開する', async () => {
     await clickAct(page, 'play');
     const before = (await idbGet(page)).savedAt;
     await page.waitForTimeout(20);
@@ -356,10 +411,13 @@ function idbPut(page, rec) {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await settle(page);
+    assert.equal(await playLabel(page), 'Ⅱ 一時停止', '隠す前の再生状態を保つ');
+    await closeSheets(page);
+    await clickAct(page, 'play');
     assert.equal(await playLabel(page), '▶ 再生');
   });
 
-  await step('v1.1 家族が亡くなった年は自動進行が止まり、まとめを表示する', async () => {
+  await step('v1.1 家族が亡くなった年はお知らせで止まり、確認すると自動進行を再開する', async () => {
     let d = generateBirth(createRng(21));
     Object.assign(d.player, { age: 40, edu: 'high', savings: 300 });
     d.player.stats.health = 90;
@@ -376,20 +434,158 @@ function idbPut(page, rec) {
     await clickAct(page, 'play');
     const t0 = Date.now();
     const trace = [];
-    while (!(await page.locator('.sheet:has-text("自動進行を一時停止")').count()) && Date.now() - t0 < 15000) {
+    while (!(await page.locator('.sheet:has-text("大切なお知らせ")').count()) && Date.now() - t0 < 15000) {
       trace.push(`${await age(page)}:${await page.locator('.sheet').count()}:${await playLabel(page)}`);
-      if (!(await answerPending(page)) && (await playLabel(page)) === '▶ 再生') {
-        // 選択の結果シートの下に年のまとめが重なっている
-        await page.locator('.sheet [data-act="close-sheet"]').first().click();
-        await settle(page);
-      }
+      await answerPending(page);
       await page.waitForTimeout(200);
     }
-    assert.ok(await page.locator('.sheet:has-text("自動進行を一時停止")').count(), '停止のお知らせが出る: ' + trace.slice(0, 30).join(' '));
-    assert.match(await page.locator('.sheet').innerText(), /亡くなった/);
+    assert.ok(await page.locator('.sheet:has-text("大切なお知らせ")').count(), 'お知らせが出る: ' + trace.slice(0, 30).join(' '));
+    const txt = await page.locator('.sheet').innerText();
+    assert.match(txt, /亡くなった/);
+    assert.match(txt, /死因：/);
+    assert.match(txt, /閉じると自動進行を再開します/);
     if (shots) await page.screenshot({ path: path.join(shots, 'important-stop.png') });
+    const a0 = await age(page);
+    await page.waitForTimeout(1500);
+    assert.equal(await age(page), a0, 'お知らせを表示している間は進まない');
+    await clickAct(page, 'close-sheet');
+    assert.equal(await playLabel(page), 'Ⅱ 一時停止', '確認後も自動進行の状態を保つ');
+    const t1 = Date.now();
+    while ((await age(page)) === a0 && Date.now() - t1 < 6000) { await answerPending(page); await page.waitForTimeout(150); }
+    assert.ok((await age(page)) > a0, '確認後に自動進行を再開する');
+    await forceAct(page, 'play');
+    assert.equal(await playLabel(page), '▶ 再生', '一時停止を維持');
+    while (await answerPending(page));
     await closeSheets(page);
-    assert.equal(await playLabel(page), '▶ 再生');
+    await clickAct(page, 'tab', 'timeline');
+    await clickAct(page, 'tl-filter', 'family');
+    assert.ok(await page.locator('.timeline li.tl-family').count(), '家族の出来事を年表に保存（灰色）');
+    if (shots) await page.screenshot({ path: path.join(shots, 'timeline-family.png') });
+    await clickAct(page, 'tab', 'actions');
+  });
+
+  const H = await import('./helpers.js');
+  const { enrollSchool } = await import('../src/engine/school.js');
+  async function importState(state, name) {
+    const f = path.join(tmp, name);
+    fs.writeFileSync(f, toJsonText(state));
+    await forceAct(page, 'menu');
+    await clickAct(page, 'to-title');
+    await page.setInputFiles('#import-file', f);
+    await clickAct(page, 'import-ok');
+    await page.waitForSelector('.life');
+  }
+
+  await step('001 自動進行中の大学受験: 結果（合否・合格確率）を必ず表示し、再読み込みしても抽選し直さない', async () => {
+    let e = H.adultState({ age: 17, savings: 0, edu: 'middle' });
+    enrollSchool(e, 'high');
+    e.player.school.yearsDone = 2;
+    e = G.advanceYear(e, e.rev, createRng(1), H.NO_RANDOM);
+    assert.equal(e.pending.type, 'after_high');
+    await importState(e, 'exam.json');
+    await forceAct(page, 'play');
+    assert.equal(await playLabel(page), 'Ⅱ 一時停止');
+    await page.waitForSelector('.sheet [data-act="resolve"]');
+    await clickAct(page, 'resolve', 'university');
+    await page.waitForSelector('.sheet .verdict');
+    const t1 = await page.locator('.sheet').innerText();
+    assert.match(t1, /【大学受験の結果】/);
+    assert.match(t1, /合格しました|残念ながら、不合格でした/);
+    assert.match(t1, /合格確率：\d+％/);
+    assert.match(t1, /次に取れる行動/);
+    await noHorizontalScroll(page, '結果');
+    if (shots) await page.screenshot({ path: path.join(shots, 'exam-result.png') });
+    const a0 = await age(page);
+    await page.waitForTimeout(1500);
+    assert.equal(await age(page), a0, '結果を確認するまで進まない');
+    await page.reload();
+    await page.waitForSelector('.title');
+    await clickAct(page, 'continue');
+    await page.waitForSelector('.sheet .verdict');
+    assert.equal(await page.locator('.sheet .verdict').innerText(), await page.locator('.sheet .verdict').innerText());
+    const t2 = await page.locator('.sheet').innerText();
+    assert.equal(t2.match(/抽選の出目 \d+/)[0], t1.match(/抽選の出目 \d+/)[0], '同じ結果を表示（再抽選なし）');
+    const failed = /不合格/.test(t1);
+    await clickAct(page, 'ack-result');
+    if (failed) {
+      await page.waitForSelector('.sheet [data-act="resolve"]');
+      const t3 = await page.locator('.sheet').innerText();
+      assert.match(t3, /高校卒業後の進路/);
+      assert.ok(!(await page.locator('.sheet [data-arg="university"]').count()), '不合格の大学は選び直しの候補にない');
+      await clickAct(page, 'resolve', 'work');
+    }
+    assert.equal(await page.locator('.sheet .verdict').count(), 0);
+  });
+
+  await step('002/003/005/006 旅行: 費用を確認→キャンセルで変化なし→国内旅行→行動0回の案内→自動再開', async () => {
+    const e = H.adultState({ age: 30, savings: 100, job: JOBS.find((j) => j.id === 'office_clerk') });
+    e.year.actionsLeft = 1;
+    e.year.actionsMax = 2;
+    await importState(e, 'travel.json');
+    const sav0 = await hudSavings(page);
+    // 確認画面（費用・現在の貯金・実行後の貯金・期待効果）→ キャンセル
+    await clickAct(page, 'action', 'brand');
+    const tb = await page.locator('.sheet').innerText();
+    for (const w of ['費用', '現在の貯金', '実行後の貯金', '期待効果']) assert.ok(tb.includes(w), w);
+    await clickAct(page, 'close-sheet');
+    await clickAct(page, 'action', 'travel');
+    const close = page.locator('.sheet [data-act="close-sheet"]').first();
+    const box = await close.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 740 && box.height >= 44, `× 閉じるがスクロールなしで押せる（${JSON.stringify(box)}）`);
+    assert.match(await page.locator('.sheet').innerText(), /国内旅行（10万円）[\s\S]*海外旅行（50万円）[\s\S]*旅行をやめる/);
+    await noHorizontalScroll(page, '旅行の選択');
+    if (shots) await page.screenshot({ path: path.join(shots, 'travel-options.png') });
+    await clickAct(page, 'close-sheet');
+    assert.equal(await hudSavings(page), sav0, 'キャンセルでは支払わない');
+    assert.equal(await actionsLeft(page), 1, 'キャンセルでは行動回数を使わない');
+    // 国内旅行
+    await clickAct(page, 'action', 'travel');
+    await clickAct(page, 'do-option', 'domestic');
+    await page.waitForSelector('.sheet [data-act="ack-result"]');
+    const tr = await page.locator('.sheet').innerText();
+    assert.match(tr, /行き先/);
+    assert.match(tr, /今年の行動は終了しました/);
+    for (const l of ['▶ 自動進行を再開', '次の年へ', '← 生活画面に戻る']) assert.ok(tr.includes(l), l);
+    if (shots) await page.screenshot({ path: path.join(shots, 'travel-result.png') });
+    await clickAct(page, 'ack-result', 'back');
+    assert.equal(await actionsLeft(page), 0);
+    assert.equal(await hudSavings(page), '90万円');
+    await clickAct(page, 'show-done');
+    assert.match(await page.locator('.tab-body').innerText(), /今年の行動は終了しました/);
+    if (shots) await page.screenshot({ path: path.join(shots, 'actions-done.png'), fullPage: true });
+    await clickAct(page, 'tab', 'money');
+    assert.match(await page.locator('.tab-body').innerText(), /支出の履歴[\s\S]*国内旅行（/);
+    if (shots) await page.screenshot({ path: path.join(shots, 'money.png'), fullPage: true });
+    await clickAct(page, 'tab', 'timeline');
+    assert.match(await page.locator('.timeline').innerText(), /国内旅行で/);
+    await clickAct(page, 'tab', 'actions');
+    // 行動0回でも「自動進行を再開」で進む
+    const a0 = await age(page);
+    await clickAct(page, 'play');
+    const dt = await nextAgeChange(page, 7000);
+    assert.ok(dt !== null && (await age(page)) > a0, '行動0回から自動進行で次の年へ');
+  });
+
+  await step('004 速度 1倍/2倍/5倍 の間隔と、タイマーの重複がないこと', async () => {
+    // 再生中に速度を何度も切り替えてもタイマーは1つ
+    for (const n of [1, 5, 2, 1, 2]) await forceAct(page, 'speed', n);
+    await nextAgeChange(page, 7000);
+    const g2 = await nextAgeChange(page, 7000);
+    assert.ok(g2 !== null && g2 >= 2200, `2倍速の間隔（約2.5秒）: ${g2}ms`);
+    await forceAct(page, 'speed', 1);
+    await nextAgeChange(page, 9000);
+    const g1 = await nextAgeChange(page, 9000);
+    assert.ok(g1 !== null && g1 >= 4600, `1倍速の間隔（約5秒）: ${g1}ms`);
+    await forceAct(page, 'speed', 5);
+    await nextAgeChange(page, 5000);
+    const g5 = await nextAgeChange(page, 5000);
+    assert.ok(g5 !== null && g5 >= 750 && g5 < 4000, `5倍速の間隔（約1秒）: ${g5}ms`);
+    await forceAct(page, 'play');
+    while (await answerPending(page));
+    await closeSheets(page);
+    const a = await age(page);
+    await page.waitForTimeout(2000);
+    assert.equal(await age(page), a, '一時停止後は進まない');
   });
 
   await step('v1.1 v1.0の保存データ（IndexedDB）を読み込み、版2で保存し直す', async () => {

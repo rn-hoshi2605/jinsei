@@ -8,7 +8,11 @@ import {
   region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle,
 } from '../engine/state.js';
 import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare } from '../engine/finance.js';
-import { getActions, jobListings, actionTargets } from '../engine/game.js';
+import { getActions, jobListings, actionTargets, actionOptions } from '../engine/game.js';
+import { CONTRACTS } from '../data/contracts.js';
+import { TIMELINE_GROUPS, TIMELINE_IMPORTANT, TIMELINE_FILTERS } from '../data/timelineTypes.js';
+import { ACTIONS_DONE_TEXT } from '../data/results.js';
+import { DEATH_GROUPS } from '../data/deathCauses.js';
 import { autobiography, lifeSummary } from '../engine/autobio.js';
 import { personalityLabel } from '../engine/romance.js';
 
@@ -27,11 +31,18 @@ const toggle = (act, text, on, arg) =>
 function controls(s, ctx) {
   const d = s.routine;
   const today = ctx.notice || (d ? `${d.age}歳　${d.message}` : '日常は自動で進みます。大切な選択の前に一時停止します。');
+  const dur = 5 / (ctx.speed || 1);
+  const elapsed = Math.min(dur, Math.max(0, (Date.now() - (ctx.tickAt || Date.now())) / 1000));
+  let status = '';
+  if (ctx.ticking) status = `<div class="tick" role="status"><span class="small">自動進行中（${ctx.speed}倍）：まもなく次の年へ</span><span class="tick-bar" aria-hidden="true"><span style="animation-duration:${dur}s;animation-delay:-${elapsed.toFixed(2)}s"></span></span></div>`;
+  else if (ctx.running && ctx.tab !== 'actions') status = '<div class="small tick">自動進行は「行動」タブに戻ると再開します。</div>';
+  else if (ctx.running && s.phase === 'actions') status = '<div class="small tick">自動進行：画面の選択・結果を確認すると再開します。</div>';
   return `<section class="flow" aria-label="自動進行">
   <div class="flow-row" role="group" aria-label="再生と速度">${btn('play', ctx.running ? 'Ⅱ 一時停止' : '▶ 再生', { cls: 'primary', extra: `aria-pressed="${!!ctx.running}"` })}
   ${[1, 2, 5].map((n) => toggle('speed', `${n}倍`, ctx.speed === n, n)).join('')}</div>
   ${s.player.age < 4 ? '<div class="small">すくすく成長中。4歳から生活方針を選べます。</div>'
     : `<div class="flow-row plans" role="group" aria-label="生活方針">${Object.entries(policies).map(([id, name]) => toggle('policy', name, s.policy === id, id)).join('')}</div>`}
+  ${status}
   <div class="today" aria-live="polite">${esc(today)}</div>
   </section>`;
 }
@@ -44,6 +55,33 @@ function fmtDate(iso) {
 
 function statBar(lbl, v) {
   return `<div class="stat"><span class="stat-l">${lbl}</span><span class="bar" role="img" aria-label="${lbl} ${v}"><span style="width:${v}%"></span></span><span class="stat-v">${v}</span></div>`;
+}
+
+const EFFECT_LABELS = { ...STAT_LABELS };
+/** 期待効果（マスタの効果の範囲）を文にする */
+export function effectsText(effects) {
+  if (!effects) return [];
+  const out = [];
+  for (const [k, v] of Object.entries(effects)) {
+    if (!EFFECT_LABELS[k] || !Array.isArray(v)) continue;
+    const [a, b] = v;
+    if (a === 0 && b === 0) continue;
+    out.push(`${EFFECT_LABELS[k]} ${a === b ? signed(a) : `${signed(a)}〜${signed(b)}`}`);
+  }
+  if (effects.qualBonus) out.push(`資格試験の合格確率 ＋${effects.qualBonus}％（今年と来年）`);
+  return out;
+}
+
+/** 支払いの前に見せる金額（費用・現在の貯金・実行後の貯金・期待効果） */
+function moneyBlock(s, cost, effects, extra = '') {
+  const now = s.player.savings;
+  const short = now < cost;
+  const eff = effectsText(effects);
+  return `<div class="card money"><table class="ledger small">
+    <tr><th>費用${extra ? `<br><span class="muted">${esc(extra)}</span>` : ''}</th><td>${yen(cost)}</td></tr>
+    <tr><th>現在の貯金</th><td>${yen(now)}</td></tr>
+    <tr class="sum"><th>実行後の貯金</th><td>${yen(now - cost)}</td></tr>
+  </table>${eff.length ? `<p class="small">期待効果：${esc(eff.join('、'))}</p>` : ''}${short ? `<p class="act-x">貯金が足りないため実行できません（あと${yen(cost - now)}必要）</p>` : ''}</div>`;
 }
 
 function pctBlock(pct, factors) {
@@ -93,6 +131,7 @@ export function birthView(d) {
   const parents = d.family.filter((f) => f.relation !== 'sibling');
   const sibs = d.family.filter((f) => f.relation === 'sibling');
   return `<section class="screen">
+    <div class="screen-bar">${btn('to-title', '← 戻る', { cls: 'small back' })}</div>
     <h2>あなたが生まれる場所</h2>
     <div class="card">
       <div class="big">${esc(d.birthplace||d.country.nameJa)}</div>
@@ -130,7 +169,7 @@ export function lifeView(s, tab, ctx) {
   if (tab === 'people') body = peopleTab(s);
   else if (tab === 'money') body = moneyTab(s);
   else if (tab === 'timeline') body = timelineTab(s, ctx);
-  else body = actionsTab(s);
+  else body = actionsTab(s, ctx);
   const left = s.year.actionsLeft;
   return `<section class="screen life">
     <header class="hud">
@@ -153,15 +192,40 @@ export function lifeView(s, tab, ctx) {
   </section>`;
 }
 
-function actionsTab(s) {
+/** 家族・関係者の出来事か（年表の種類で分類。旧版のデータもそのまま分類できる） */
+export const timelineGroup = (t) => TIMELINE_GROUPS[t.type] || 'self';
+const tlClass = (t) => {
+  const g = timelineGroup(t);
+  return [g === 'family' ? 'tl-family' : g === 'daily' ? 'tl-daily' : '', TIMELINE_IMPORTANT.includes(t.type) ? 'tl-important' : ''].filter(Boolean).join(' ');
+};
+
+/** 生活画面の「最近の出来事」（去年と今年。日常の行動は除く） */
+function recentFeed(s) {
+  const age = s.player.age;
+  const items = s.timeline.filter((t) => t.age >= age - 1 && timelineGroup(t) !== 'daily').slice(-6);
+  if (!items.length) return '';
+  return `<section class="card feed" aria-label="最近の出来事"><h4>最近の出来事</h4>${timelineList(items)}</section>`;
+}
+
+function doneCard(s, ctx) {
+  if (ctx.doneHiddenAge === s.player.age) return `<p class="small muted done-mini">${ACTIONS_DONE_TEXT}。${btn('show-done', '案内を表示', { cls: 'small ghost' })}</p>`;
+  return `<section class="card done" role="status"><strong>${ACTIONS_DONE_TEXT}</strong>
+    <p class="small">次の年に進むと、行動回数が回復します。</p>
+    <div class="stack tight">${ctx.running ? '<p class="small">自動進行中：まもなく次の年へ進みます。</p>' : btn('play', '▶ 自動進行を再開', { cls: 'primary' })}
+    ${btn('next-year', '次の年へ')}${btn('done-back', '← 生活画面に戻る', { cls: 'ghost' })}</div></section>`;
+}
+
+function actionsTab(s, ctx = {}) {
   const acts = getActions(s);
   const p=s.player;
   const statuses=p.age>=18&&!p.school&&!p.job&&!p.retired?['無職','求職中','定職なし',...(partner(s)?.status==='married'?['専業主婦・主夫']:[]),...(p.savings>0?['資産生活者']:[])]:[];
-  if (!acts.length) return '<p class="muted">今できる行動はない。「次の年へ」で進む。</p>';
-  return `${statuses.length?`<details class="card"><summary>生活状況を変更</summary><p class="small">プロフィールの表示だけを変更します。</p>${statuses.map(x=>btn('status',x,{arg:x,cls:'small'})).join(' ')}</details>`:''}<ul class="acts">${acts
-    .map((a) => {
+  const feed = recentFeed(s);
+  if (!acts.length) return `${feed}<p class="muted">今できる行動はない。「次の年へ」で進む。</p>`;
+  const done = s.phase === 'actions' && !s.pending && s.year.actionsLeft <= 0;
+  const item = (a) => {
       const meta = [];
       if (a.cost) meta.push(`費用 ${yen(a.cost)}`);
+      if (a.options) meta.push(a.kind === 'contract' ? `年${yen(a.minCost)}〜（年間契約）` : `費用 ${yen(a.minCost)}〜`);
       if (a.pct !== undefined) meta.push(`成功確率 ${a.pct}％`);
       if (a.kind === 'jobSearch') meta.push('見るだけなら回数を使わない');
       return `<li><button type="button" class="act" data-act="action" data-arg="${a.id}"${a.enabled ? '' : ' disabled aria-disabled="true"'}>
@@ -170,8 +234,15 @@ function actionsTab(s) {
         ${meta.length ? `<span class="act-m">${meta.join('・')}</span>` : ''}
         ${a.enabled ? '' : `<span class="act-x">選べない：${esc(a.reason)}</span>`}
       </button></li>`;
-    })
-    .join('')}</ul>`;
+  };
+  const ul = (xs) => `<ul class="acts">${xs.map(item).join('')}</ul>`;
+  const status = statuses.length?`<details class="card"><summary>生活状況を変更</summary><p class="small">プロフィールの表示だけを変更します。</p>${statuses.map(x=>btn('status',x,{arg:x,cls:'small'})).join(' ')}</details>`:'';
+  if (done) {
+    // 求人を見るだけなら回数を使わないので、外に出しておく
+    const open = acts.filter((a) => a.enabled);
+    return `${doneCard(s, ctx)}${feed}${status}${open.length ? ul(open) : ''}<details class="card"><summary>行動の一覧（今年はもう選べません）</summary>${ul(acts.filter((a) => !a.enabled))}</details>`;
+  }
+  return `${feed}${status}${ul(acts)}`;
 }
 
 function wishLabel(v) {
@@ -209,6 +280,19 @@ function moneyTab(s) {
   const extraSum = extras.reduce((a, e) => a + e.amount, 0);
   const projected = s.year.ledger.start + inc.amount - tax - living.amount + extraSum - tuition;
   const hist = s.ledgerHistory.slice(-10).reverse();
+  const contracts = p.contracts || [];
+  const spend = [
+    ...s.ledgerHistory.flatMap((h) => h.extras.map((e) => ({ ...e, age: e.age ?? h.age }))),
+    ...extras.map((e) => ({ ...e, age: e.age ?? p.age })),
+  ].filter((e) => e.amount < 0).slice(-30).reverse();
+  const TYPE = { once: '1回', contract: '年間契約', travel: '旅行', school: '学費' };
+  const contractHtml = `<h3>年間契約</h3>${contracts.length ? `<ul class="plain">${contracts.map((c) => {
+    const d = CONTRACTS[c.id];
+    return `<li class="card contract"><div><strong>${esc(d?.label || c.id)}</strong>　<span class="tag">契約中</span></div>
+      <div class="small muted">${c.startAge}歳から・年の初めに自動更新（貯金が足りないときは終了）</div>
+      ${btn('cancel-contract', '解約する', { arg: c.id, cls: 'small' })}</li>`;
+  }).join('')}</ul>` : '<p class="muted small">契約中のものはない。「ジムを契約する」「習い事を始める」から契約できる。</p>'}`;
+  const spendHtml = `<h3>支出の履歴</h3>${spend.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>内容</th><th>種類</th><th>金額</th></tr>${spend.map((e) => `<tr><td>${e.age ?? ''}</td><td class="l">${esc(e.label)}</td><td class="l">${TYPE[e.type] || '1回'}</td><td>${e.amount}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円・直近30件</p>` : '<p class="muted small">まだ支出はない。</p>'}`;
   return `<h3>今年の見込み（${p.age}歳）</h3>
   <div class="card"><table class="ledger">
     <tr><th>年初貯金</th><td>${yen(s.year.ledger.start)}</td></tr>
@@ -220,20 +304,28 @@ function moneyTab(s) {
     <tr class="sum"><th>年末貯金（見込み）</th><td>${yen(projected)}</td></tr>
   </table>
   <p class="small muted">年末貯金 ＝ 年初貯金 ＋ 年間収入 − 税 − 生活費 ＋ 臨時収支。行動で支払った分は支払い時に貯金から引かれ、年末に重ねて引かれることはない。年収はその年の最終的な職業で計算する。</p></div>
-  <h3>これまでの家計</h3>
+  ${contractHtml}${spendHtml}
+  <h3>年ごとの収支</h3>
   ${hist.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>収入</th><th>税</th><th>生活費</th><th>臨時</th><th>年末</th></tr>${hist.map((h) => `<tr><td>${h.age}</td><td>${h.income}</td><td>${h.tax}</td><td>${h.living}</td><td>${h.extras.reduce((a, e) => a + e.amount, 0)}</td><td>${h.end}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円</p>` : '<p class="muted">まだ記録がない。</p>'}`;
 }
 
-const DAILY_TYPES = new Set(['routine']);
+/** 年表の絞り込み（data/timelineTypes.js の TIMELINE_FILTERS）。既定の「すべて」は日常の行動を含まない */
+export function filterTimeline(tl, filterId = 'all') {
+  const f = TIMELINE_FILTERS.find((x) => x.id === filterId) || TIMELINE_FILTERS[0];
+  return tl.filter((t) => f.groups.includes(timelineGroup(t)));
+}
 
 function timelineTab(s, ctx) {
-  const daily = s.timeline.filter((t) => DAILY_TYPES.has(t.type)).length;
-  const list = ctx.showDaily ? s.timeline : s.timeline.filter((t) => !DAILY_TYPES.has(t.type));
-  return `${daily ? `<div class="flow-row">${toggle('toggle-daily', `日々の過ごし方も表示（${daily}件）`, !!ctx.showDaily)}</div>` : ''}${timelineList(list)}`;
+  const cur = ctx.tlFilter || 'all';
+  const count = (f) => filterTimeline(s.timeline, f.id).length;
+  const list = filterTimeline(s.timeline, cur);
+  return `<div class="chips" role="group" aria-label="年表の絞り込み">${TIMELINE_FILTERS.map((f) => toggle('tl-filter', `${f.label}（${count(f)}）`, cur === f.id, f.id)).join('')}</div>
+    <p class="small muted">家族・関係者の出来事は灰色、大切な出来事は太字で表示します。</p>
+    ${list.length ? timelineList(list) : '<p class="muted">該当する出来事はまだない。</p>'}`;
 }
 
 export function timelineList(tl) {
-  return `<ol class="timeline">${tl.map((t) => `<li><span class="tl-age">${t.age}歳</span><span>${esc(t.text)}</span></li>`).join('')}</ol>`;
+  return `<ol class="timeline">${tl.map((t) => `<li class="${tlClass(t)}"><span class="tl-age">${t.age}歳</span><span>${timelineGroup(t) === 'family' ? '<span class="tl-who">家族</span>' : ''}${esc(t.text)}</span></li>`).join('')}</ol>`;
 }
 
 // ───────────────────────── シート（選択・結果）
@@ -242,9 +334,10 @@ export function sheetView(sheet, s, ctx) {
   if (!sheet) return '';
   let inner = '';
   switch (sheet.type) {
-    case 'result': inner = resultSheet(s.lastResult, s); break;
+    case 'result': inner = resultSheet(s.lastResult, s, ctx); break;
     case 'pending': inner = pendingSheet(s.pending,ctx.expanded); break;
-    case 'summary': inner = summarySheet(s); break;
+    case 'options': inner = optionsSheet(s, sheet.actionId); break;
+    case 'summary': inner = summarySheet(s, ctx); break;
     case 'jobs': inner = jobsSheet(s); break;
     case 'targets': inner = targetsSheet(s, sheet.actionId); break;
     case 'confirm-action': inner = confirmActionSheet(s, sheet.actionId); break;
@@ -252,7 +345,15 @@ export function sheetView(sheet, s, ctx) {
     case 'menu': inner = menuSheet(); break;
     default: inner = '';
   }
-  return `<div class="sheet-backdrop"><div class="sheet" role="dialog" aria-modal="true">${inner}</div></div>`;
+  return `<div class="sheet-backdrop"><div class="sheet" role="dialog" aria-modal="true">${sheetBar(sheet, s)}${inner}</div></div>`;
+}
+
+/** シート上部の「× 閉じる」。必須の選択・結果の確認・人生の終わりには出さない（スクロールしなくても押せる位置に固定） */
+function sheetBar(sheet, s) {
+  if (sheet.type === 'pending') return '<div class="sheet-bar"><span class="small muted">必須の選択</span></div>';
+  if (sheet.type === 'result') return '';
+  if (sheet.type === 'summary' && s.phase === 'ended') return '';
+  return `<div class="sheet-bar">${btn('close-sheet', '× 閉じる', { cls: 'small close' })}</div>`;
 }
 
 function changesBlock(r) {
@@ -261,16 +362,55 @@ function changesBlock(r) {
   return ch + kept;
 }
 
-function resultSheet(r) {
-  if (!r) return `<p>結果はありません。</p>${btn('close-sheet', '閉じる', { cls: 'primary wide' })}`;
+function resultSheet(r, s, ctx = {}) {
+  if (!r) return `<p>結果はありません。</p>${btn('ack-result', '閉じる', { cls: 'primary wide' })}`;
+  const judged = r.success === true || r.success === false;
   const badge = r.success === true ? '<span class="badge ok">✓ 成功</span>' : r.success === false ? '<span class="badge ng">✕ 失敗</span>' : '';
-  const roll = r.pct !== null && r.pct !== undefined ? `<p class="small muted">成功確率${r.pct}％・抽選の出目 ${r.roll}（0〜99、${r.pct}未満で成功）</p>` : '';
-  return `<h3>${esc(r.title)} ${badge}</h3>
-    ${roll}
+  const head = judged
+    ? `<div class="card verdict ${r.success ? 'ok' : 'ng'}" role="status"><p class="v-title">【${esc(r.title)}】</p><p class="v-main">${esc(r.headline || '')}</p>
+       <p>${esc(r.pctLabel || '成功確率')}：<strong>${r.pct}％</strong></p>
+       <p class="small muted">抽選の出目 ${r.roll}（0〜99、${r.pct}未満で${r.success ? '成功' : '成功。今回は届かなかった'}）。抽選は1回だけで、やり直しはありません。</p></div>`
+    : '';
+  const trip = r.travel ? `<div class="card"><table class="ledger small"><tr><th>行き先</th><td>${esc(r.travel.destination)}</td></tr><tr><th>費用</th><td>${yen(r.travel.cost)}</td></tr></table><p>${esc(r.travel.episode)}</p></div>` : '';
+  const pd = s.pending;
+  let next = '';
+  if (pd) next = `<h4>次に取れる行動</h4><p class="small">${esc(pd.title)}：</p><ul class="changes">${pd.options.filter((o) => !o.disabled).map((o) => `<li>${esc(o.label)}${o.pct !== null && o.pct !== undefined ? `（${o.pct}％）` : ''}</li>`).join('')}</ul>`;
+  else if (r.hints?.length) next = `<h4>次に取れる行動</h4><ul class="changes">${r.hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>`;
+  const done = !pd && s.phase === 'actions' && s.year.actionsLeft <= 0 && r.age === s.player.age;
+  let buttons;
+  if (done) {
+    buttons = `<div class="card done"><strong>${ACTIONS_DONE_TEXT}</strong></div><div class="stack tight">
+      ${btn('ack-result', '▶ 自動進行を再開', { arg: 'play', cls: 'primary' })}${btn('ack-result', '次の年へ', { arg: 'next' })}${btn('ack-result', '← 生活画面に戻る', { arg: 'back', cls: 'ghost' })}</div>`;
+  } else {
+    const label = pd ? '確認して、次の選択へ' : ctx.running && s.phase === 'actions' ? '確認して自動進行を続ける' : '確認した';
+    buttons = btn('ack-result', label, { cls: 'primary wide' });
+  }
+  return `<h3>${judged ? '' : esc(r.title)} ${judged ? '' : badge}</h3>
+    ${head}
     ${r.text ? `<p>${esc(r.text)}</p>` : ''}
+    ${trip}
     ${(r.notes || []).map((n) => `<p>${esc(n)}</p>`).join('')}
     ${changesBlock(r)}
-    ${btn('close-sheet', '閉じる', { cls: 'primary wide' })}`;
+    ${next}
+    ${buttons}`;
+}
+
+/** 選択肢のある行動（年間契約・旅行）。金額・実行後の貯金・期待効果を見てから選ぶ */
+function optionsSheet(s, actionId) {
+  const a = getActions(s).find((x) => x.id === actionId);
+  if (!a) return '<p>この行動は今は選べません。</p>';
+  const opts = actionOptions(s, actionId);
+  const travel = a.kind === 'travel';
+  return `<h3>${esc(travel ? '旅行に行く' : a.label)}</h3>
+    <p class="small">${travel ? '行き先は旅行の種類ごとに抽選で決まる。行動回数を1回使う。' : '1年分を今払い、来年からは年の初めに自動で更新される。解約は家計の画面からいつでもでき、行動回数は使わない（支払い済みの分は戻らない）。契約するときに行動回数を1回使う。'}</p>
+    <ul class="opts">${opts.map((o) => `<li class="opt-card">
+      <div class="act-l">${esc(o.label)}${travel ? `（${yen(o.cost)}）` : ''}</div>
+      ${o.desc ? `<div class="act-d">${esc(o.desc)}</div>` : ''}
+      ${moneyBlock(s, o.cost, o.effects, o.annual ? '年間・自動更新' : '')}
+      ${o.reason === '契約中' ? '<span class="tag">契約中</span>' : ''}
+      ${btn('do-option', travel ? `${esc(o.label)}に行く` : `${esc(o.label)}を契約する`, { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
+    </li>`).join('')}</ul>
+    ${btn('close-sheet', travel ? '旅行をやめる' : 'キャンセル', { cls: 'wide' })}`;
 }
 
 function pendingSheet(pd,expanded) {
@@ -291,14 +431,14 @@ function pendingSheet(pd,expanded) {
       .join('')}</ul>`;
 }
 
-function summarySheet(s) {
+function summarySheet(s, ctx = {}) {
   const sum = s.lastYearSummary;
   if (!sum) return btn('close-sheet', '閉じる', { cls: 'primary wide' });
   const l = sum.ledger;
   const extra = l.extras.reduce((a, e) => a + e.amount, 0);
   const ended = s.phase === 'ended';
   return `<h3>${sum.age}歳の1年が終わった</h3>
-    ${sum.important?.length && !ended ? '<p class="card warn small" role="status">大切な出来事があったため、自動進行を一時停止しました。</p>' : ''}
+    ${sum.important?.length && !ended ? `<div class="card warn important" role="status"><strong>大切なお知らせ</strong><ul class="changes">${sum.important.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>${ctx.running ? '<p class="small">確認のため一時停止しています。閉じると自動進行を再開します。</p>' : ''}</div>` : ''}
     ${sum.notes.length ? `<ul class="changes">${sum.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '<p class="muted">大きな出来事はなかった。</p>'}
     <h4>家計の精算</h4>
     <table class="ledger small">
@@ -309,7 +449,7 @@ function summarySheet(s) {
       <tr><th>臨時収支</th><td>${extra >= 0 ? '＋' : '−'}${yen(Math.abs(extra))}</td></tr>
       <tr class="sum"><th>年末貯金</th><td>${yen(l.end)}</td></tr>
     </table>
-    ${ended ? `<div class="card ended"><strong>${s.death.age}歳で生涯を閉じた。</strong><p>${esc(s.death.cause)}による。</p></div>${btn('to-review', '人生を振り返る', { cls: 'primary wide' })}` : `<p>${s.player.age}歳になった。</p>${btn('close-sheet', `${s.player.age}歳の1年へ`, { cls: 'primary wide' })}`}`;
+    ${ended ? `<div class="card ended"><strong>${s.death.age}歳で生涯を閉じた。</strong><p>死因：${esc(s.death.cause)}${s.death.causeGroup ? `（${esc(DEATH_GROUPS[s.death.causeGroup])}）` : ''}</p></div>${btn('to-review', '人生を振り返る', { cls: 'primary wide' })}` : `<p>${s.player.age}歳になった。</p>${btn('close-sheet', ctx.running ? `${s.player.age}歳の1年へ（自動進行を再開）` : `${s.player.age}歳の1年へ`, { cls: 'primary wide' })}`}`;
 }
 
 function jobsSheet(s) {
@@ -336,7 +476,9 @@ function jobsSheet(s) {
 function targetsSheet(s, actionId) {
   const ts = actionTargets(s, actionId);
   const titles = { spend_time: '誰と過ごす？', confess: '誰に告白する？', enroll: 'どの課程を受験する？' };
+  const a = getActions(s).find((x) => x.id === actionId);
   return `<h3>${titles[actionId]}</h3>
+    ${a?.cost ? moneyBlock(s, a.cost, null) : ''}
     ${actionId === 'enroll' && s.player.job ? `<p class="small">合格して入学すると、今の${esc(s.player.job.title)}は退職する。不合格なら今の仕事を続ける。</p>` : ''}
     <ul class="opts">${ts
       .map(
@@ -349,7 +491,7 @@ function targetsSheet(s, actionId) {
       </button></li>`,
       )
       .join('')}</ul>
-    ${btn('close-sheet', 'やめておく', { cls: 'wide' })}`;
+    ${btn('close-sheet', 'キャンセル', { cls: 'wide' })}`;
 }
 
 const CONFIRM_TEXT = {
@@ -366,10 +508,13 @@ function confirmActionSheet(s, actionId) {
   if (actionId === 'breakup' && pt) text = `${pt.name}と${pt.status === 'married' ? '離婚する' : '別れる'}。${CONFIRM_TEXT.breakup}`;
   else if (CONFIRM_TEXT[actionId]) text = CONFIRM_TEXT[actionId];
   if (actionId === 'propose' && pt) text = `${pt.name}に結婚を申し込む。収入や資産は判定に関係しない。`;
+  const judged = a.pct !== undefined;
   return `<h3>${esc(a.label)}</h3><p>${esc(text)}</p>
-    ${a.cost ? `<p>費用 ${yen(a.cost)}</p>` : ''}
-    <p>${pctBlock(a.pct ?? null, a.factors)}</p>
-    <div class="stack">${btn('do-action', a.pct !== undefined ? `挑戦する（${a.pct}％）` : '決める', { arg: actionId, cls: 'primary' })}${btn('close-sheet', 'やめておく')}</div>`;
+    ${a.note ? `<p class="small">${esc(a.note)}</p>` : ''}
+    ${a.cost ? moneyBlock(s, a.cost, a.effects) : ''}
+    ${judged ? `<p>${pctBlock(a.pct, a.factors)}</p>` : ''}
+    <p class="small muted">${judged ? '挑戦すると行動回数を1回使い、結果は1回の抽選で決まる。' : '実行すると行動回数を1回使う。'}キャンセルなら費用・行動回数はかからない。</p>
+    <div class="stack">${btn('do-action', judged ? `挑戦する（${a.pct}％）` : a.cost ? `実行する（${yen(a.cost)}）` : '決める', { arg: actionId, cls: 'primary', disabled: a.cost > s.player.savings })}${btn('close-sheet', 'キャンセル')}</div>`;
 }
 
 function dialogSheet(d) {
@@ -381,8 +526,7 @@ function menuSheet() {
   return `<h3>メニュー</h3><div class="stack">
     ${btn('export', 'バックアップ（書き出し）')}
     ${btn('to-title', 'タイトルへ')}
-    ${btn('settings', '設定・データについて')}
-    ${btn('close-sheet', '閉じる', { cls: 'ghost' })}</div>`;
+    ${btn('settings', '設定・データについて')}</div>`;
 }
 
 // ───────────────────────── 振り返り
@@ -393,6 +537,7 @@ export function reviewView(s) {
   const fam = s.family.map((f) => `<li>${esc(f.label)}　${esc(f.name)}${f.alive ? '' : `（${f.deathAge}歳で死去）`}</li>`).join('');
   const rel = sum.relationships.map((x) => `<li>${esc(x.name)}　${STATUS_LABEL[x.status]}${x.sinceAge !== null ? `（${x.sinceAge}歳〜${x.endAge ?? ''}）` : ''}</li>`).join('');
   return `<section class="screen review">
+    <div class="screen-bar">${btn('to-title', '← 戻る', { cls: 'small back' })}</div>
     <h2>${esc(sum.name)}の人生</h2>
     <div class="card"><div class="big">享年 ${sum.ageAtDeath}</div><div class="muted">${esc(sum.country)}生まれ・${esc(sum.cause || '')}</div>
       <p>最終資産 <strong>${yen(sum.finalSavings)}</strong>・最終学歴 ${esc(sum.edu)}${sum.quals.length ? `・資格 ${esc(sum.quals.join('、'))}` : ''}</p>
@@ -403,7 +548,7 @@ export function reviewView(s) {
     <p class="small muted">応募 ${sum.applications}回・不採用 ${sum.rejections}回</p>
     <h3>家族</h3><ul class="plain">${fam}</ul>
     <h3>出会い</h3><p>知り合った人 ${sum.metCount}人</p>${rel ? `<ul class="plain">${rel}</ul>` : ''}
-    <h3>人生の年表</h3>${timelineList(s.timeline.filter((t) => !DAILY_TYPES.has(t.type)))}
+    <h3>人生の年表</h3>${timelineList(filterTimeline(s.timeline, 'all'))}
     <h3>次の人生へ</h3>
     <p class="small">どの選択があとの人生に効いた？　次はどんな生き方を試してみる？</p>
     <div class="stack">${btn('export', 'データを書き出す')}${btn('new-life', '新しい人生を始める', { cls: 'primary' })}${btn('to-title', 'タイトルへ', { cls: 'ghost' })}</div>
@@ -415,6 +560,7 @@ export function reviewView(s) {
 export function settingsView(ctx) {
   const m = COUNTRY_META;
   return `<section class="screen">
+    <div class="screen-bar">${btn('back', '← 戻る', { cls: 'small back' })}</div>
     <h2>設定・データについて</h2>
     <h3>保存について</h3>
     <div class="card"><ul>
@@ -439,6 +585,6 @@ export function settingsView(ctx) {
     </div>
     <h3>このゲームについて</h3>
     <div class="card small"><p>職業・金額・確率はゲーム用の架空値。西暦や実在の出来事は扱わない。年収・結婚・学歴を勝敗や点数にしない。</p><p>版：v1.1（保存形式 版2）</p></div>
-    ${btn('to-title', 'タイトルへ戻る', { cls: 'wide' })}
+    ${btn('back', '← 戻る', { cls: 'wide' })}
   </section>`;
 }

@@ -1,3 +1,4 @@
+import { DEATH_CAUSES, ageBand } from '../data/deathCauses.js';
 // 寿命判定。全地域共通。健康・年齢・偶然で決まり、特定の年齢で全員が終了することはない。
 
 /** その年に亡くなる確率（0〜1） */
@@ -10,11 +11,25 @@ export function deathProbability(age, health, ill = false) {
   return Math.min(0.95, q);
 }
 
-export function deathCause(age, ill, rng) {
-  if (ill) return '病気';
-  if (age < 50) return rng.chance(0.5) ? '事故' : '急な病気';
-  if (age >= 85) return '老衰';
-  return rng.chance(0.7) ? '病気' : '事故';
+/**
+ * 死因の抽選（死亡が決まったあとに呼ぶ。死亡確率には影響しない）。重みは data/deathCauses.js のゲーム用暫定値。
+ * ctx: { age, ill, history, health, region }
+ * 戻り値: { id, label, group }
+ */
+export function pickDeathCause(rng, ctx) {
+  const band = ageBand(ctx.age);
+  const weightOf = (c) => {
+    if (c.minAge && ctx.age < c.minAge) return 0;
+    let w = c.weights[band] || 0;
+    const m = c.mod || {};
+    if (ctx.ill && m.ill) w *= m.ill;
+    if (ctx.history && m.history) w *= m.history;
+    if (ctx.health < 40 && m.lowHealth) w *= m.lowHealth;
+    if (ctx.region === 'rural' && m.rural) w *= m.rural;
+    return w;
+  };
+  const c = rng.weighted(DEATH_CAUSES, weightOf);
+  return { id: c.id, label: c.label, group: c.group };
 }
 
 /** 加齢による健康の自然な変化（年末） */
