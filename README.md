@@ -4,7 +4,7 @@
 
 - 出生国は国連 WPP 2024 の年間出生数で抽選する（日本50％／海外50％、236の国・地域）
 - v1.1: 日常は自動で進む（1倍・2倍・5倍・一時停止）。4歳から生活方針（学習・運動・交流・芸術・バランス）を選び、大切な選択や家族の死去などで自動的に止まる
-- v1.1: 出生地は日本なら都道府県・市区町村まで表示する（市区町村別の出生数による重み付けは未対応。[docs/V11_DEV.md](docs/V11_DEV.md)）
+- v1.1: 日本生まれの出生地は、市区町村別の出生数（厚生労働省「人口動態統計」令和7年）に比例して抽選する（[docs/V11_DEV.md](docs/V11_DEV.md)）
 - 受験・採用・昇進・告白・プロポーズなどの挑戦では、成功確率を整数％で先に表示し、その値で1回だけ抽選する
 - 年収・結婚・学歴を点数にしない。最後に、実際に起きた出来事だけから年表と自伝を作る
 - 端末内（IndexedDB）に自動保存する。JSONでバックアップ・復元できる。初回読込後はオフラインでも遊べる
@@ -48,8 +48,8 @@ npm run test:e2e   # 画面の受け入れテスト（Playwright と Chromium �
 | `src/engine/` | 判定と進行（画面から独立。乱数は引数で受け取る） |
 | `src/ui/` | 画面の描画、操作、IndexedDB への保存 |
 | `tests/` | 自動テスト |
-| `tools/` | 国データ・アイコン・Service Worker の生成スクリプト |
-| `data-raw/` | 国連データから抽出した元データとライセンス |
+| `tools/` | 国データ・市区町村別出生数・アイコン・Service Worker の生成スクリプト |
+| `data-raw/` | 国連データから抽出した元データとライセンス、e-Stat からダウンロードした人口動態統計のCSV |
 | `docs/` | [データの出典と加工の記録](docs/DATA.md)、[国の一覧と確率](docs/COUNTRIES.md)、[テスト結果](docs/TEST_RESULTS.md)、[v1.1 開発記録](docs/V11_DEV.md) |
 
 ## 暫定仕様（要件「暫定」の実装値）
@@ -65,4 +65,4 @@ npm run test:e2e   # 画面の受け入れテスト（Playwright と Chromium �
 
 詳しくは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-United Nations, Department of Economic and Social Affairs, Population Division (2024). *World Population Prospects 2024*（CC BY 3.0 IGO）。詳しくは [docs/DATA.md](docs/DATA.md)。所得・物価の係数はゲーム用の近似値。職業・金額・確率はゲーム用の架空値。
+United Nations, Department of Economic and Social Affairs, Population Division (2024). *World Population Prospects 2024*（CC BY 3.0 IGO）。日本の市区町村別出生数は、政府統計の総合窓口(e-Stat)、厚生労働省「人口動態統計」を加工して作成。詳しくは [docs/DATA.md](docs/DATA.md)。所得・物価の係数はゲーム用の近似値。職業・金額・確率はゲーム用の架空値。

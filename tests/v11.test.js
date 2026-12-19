@@ -5,9 +5,9 @@ import * as G from '../src/engine/game.js';
 import { generateBirth } from '../src/engine/birth.js';
 import { createRng } from '../src/engine/rng.js';
 import { checkWhen } from '../src/engine/conditions.js';
-import { drawBirthplace, JP_MUNICIPALITIES } from '../src/engine/birthplace.js';
+import { drawJapanBirthplace, drawWorldBirthplace, JP_MUNICIPALITIES } from '../src/engine/birthplace.js';
 import { availableScenes, choiceSkill, sceneMeta, routine } from '../src/engine/routine.js';
-import { JP_BIRTH_WEIGHTS, JP_REGION_KINDS } from '../src/data/birthplaceRules.js';
+import { JP_BIRTH_WEIGHTS, JP_KIND_REGION } from '../src/data/birthplaceRules.js';
 import { SCENE_RULES, KIDS_CATEGORY_SKILL } from '../src/data/routineRules.js';
 import { JOB_CATEGORY_PROFILES } from '../src/data/jobCategories.js';
 import { JOBS, jobById, employment } from '../src/data/jobs.js';
@@ -21,20 +21,35 @@ import { adultState, advance, advanceAll, act, NO_RANDOM } from './helpers.js';
 
 const JP = COUNTRIES.find((c) => c.code === '392');
 
-test('出生地: 日本は都道府県＋市区町村、出生環境と種類が一致、架空の重みを使わない', () => {
-  assert.equal(JP_BIRTH_WEIGHTS, null, '出生数の統計は未取得なので空のまま');
+test('出生地: 日本は市区町村別出生数（人口動態統計）に比例し、出生環境は市区町村の種類から決まる', () => {
   assert.equal(JP_MUNICIPALITIES.length, 1892, '政令指定都市の「市」は区と重複するので除く');
-  const rng = createRng(11);
-  for (const [regionId, kinds] of Object.entries(JP_REGION_KINDS)) {
-    for (let i = 0; i < 50; i++) {
-      const bp = drawBirthplace(JP, regionId, rng);
-      assert.equal(bp.basis, 'uniform');
-      const m = JP_MUNICIPALITIES.find((x) => bp.text === `日本・${x.pref}${x.name}`);
-      assert.ok(m, bp.text);
-      assert.ok(kinds.includes(m.kind), `${regionId} に ${m.name}`);
-    }
-  }
   assert.ok(!JP_MUNICIPALITIES.some((m) => m.name === '札幌市'));
+  assert.ok(JP_MUNICIPALITIES.every((m) => Number.isInteger(m.births) && m.births >= 0));
+  const total = JP_MUNICIPALITIES.reduce((a, m) => a + m.births, 0);
+  assert.equal(total, 671255, '令和7年の47都道府県計の合計と一致');
+  assert.equal(Object.keys(JP_BIRTH_WEIGHTS).length, 1892);
+  assert.equal(JP_BIRTH_WEIGHTS['北海道|札幌市中央区'], 1231);
+  assert.equal(JP_BIRTH_WEIGHTS['富山県|富山市'], 2241);
+  // 統計の比率と抽選結果がおおむね一致する（2万回）
+  const rng = createRng(11);
+  const N = 20000;
+  const byPref = {};
+  const byRegion = {};
+  for (let i = 0; i < N; i++) {
+    const bp = drawJapanBirthplace(rng);
+    assert.equal(bp.basis, 'births');
+    const m = JP_MUNICIPALITIES.find((x) => bp.text === `日本・${x.pref}${x.name}`);
+    assert.ok(m, bp.text);
+    assert.equal(bp.region, JP_KIND_REGION[m.kind]);
+    byPref[m.pref] = (byPref[m.pref] || 0) + 1;
+    byRegion[bp.region] = (byRegion[bp.region] || 0) + 1;
+  }
+  const share = (pref) => JP_MUNICIPALITIES.filter((m) => m.pref === pref).reduce((a, m) => a + m.births, 0) / total;
+  for (const pref of ['東京都', '大阪府', '鳥取県']) {
+    const expected = share(pref) * N;
+    assert.ok(Math.abs(byPref[pref] - expected) < 4 * Math.sqrt(expected) + 5, `${pref}: ${byPref[pref]} / 期待 ${expected.toFixed(0)}`);
+  }
+  assert.ok(byRegion.urban > byRegion.rural * 3, JSON.stringify(byRegion));
 });
 
 test('出生地: 新しい人生はすべて具体的な地名か国名を持つ', () => {
@@ -43,16 +58,19 @@ test('出生地: 新しい人生はすべて具体的な地名か国名を持つ
   for (let i = 0; i < 300; i++) {
     const s = generateBirth(rng);
     assert.ok(s.birthplace.startsWith(s.country.nameJa));
-    assert.ok(['uniform', 'country'].includes(s.birthplaceBasis));
+    assert.ok(['births', 'uniform', 'country'].includes(s.birthplaceBasis));
     if (s.country.code === '392') {
       jp++;
       assert.match(s.birthplace, /^日本・.+[都道府県].+[区市町村]$/);
+      assert.equal(s.birthplaceBasis, 'births');
+      const m = JP_MUNICIPALITIES.find((x) => s.birthplace === `日本・${x.pref}${x.name}`);
+      assert.equal(s.region, JP_KIND_REGION[m.kind], '出生環境と出生地が矛盾しない');
       assert.match(s.timeline[0].text, new RegExp(`^${s.birthplace}で`));
     }
   }
   assert.ok(jp > 100 && jp < 200, `日本 ${jp}/300`);
   const noList = { code: 'x', nameJa: 'どこにもない国' };
-  assert.deepEqual(drawBirthplace(noList, 'urban', createRng(1)), { text: 'どこにもない国', basis: 'country' });
+  assert.deepEqual(drawWorldBirthplace(noList, createRng(1)), { text: 'どこにもない国', basis: 'country' });
 });
 
 test('職業: 工場スタッフは機械組立工、試作版IDも読める、カテゴリ既定値がそろう', () => {

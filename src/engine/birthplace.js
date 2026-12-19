@@ -1,40 +1,43 @@
-// 出生地の抽選。ルールと重みの扱いは data/birthplaceRules.js を参照。
+// 出生地の抽選。ルールと出典は data/birthplaceRules.js を参照。
 import jp from '../data/jpList.js';
 import world from '../data/worldList.js';
-import { JP_BIRTH_WEIGHTS, JP_REGION_KINDS, WORLD_NAME_ALIASES } from '../data/birthplaceRules.js';
+import { JP_BIRTH_WEIGHTS, METRO_PREFECTURES, JP_KIND_REGION, WORLD_NAME_ALIASES } from '../data/birthplaceRules.js';
+
+const JAPAN_CODE = '392'; // countries.js の日本（birth.js と同じ値）
 
 /** 市区町村名の種類。区を持つ政令指定都市の「市」自体は区と重複するので除く（null） */
-function kindOf(name, names) {
+function kindOf(pref, name, names) {
   if (/区$/.test(name)) return 'ward';
-  if (/市$/.test(name)) return names.has(name) && [...names].some((n) => n !== name && n.startsWith(name) && /区$/.test(n)) ? null : 'city';
+  if (/市$/.test(name)) {
+    if ([...names].some((n) => n !== name && n.startsWith(name) && /区$/.test(n))) return null;
+    return METRO_PREFECTURES.includes(pref) ? 'metroCity' : 'city';
+  }
   if (/町$/.test(name)) return 'town';
   if (/村$/.test(name)) return 'village';
   return 'city';
 }
 
-/** 日本の市区町村一覧（政令指定都市の重複を除く） */
+/** 日本の市区町村一覧（政令指定都市の重複を除く）。births は出生数 */
 export const JP_MUNICIPALITIES = Object.entries(jp).flatMap(([pref, list]) => {
   const names = new Set(list);
-  return list.map((name) => ({ pref, name, kind: kindOf(name, names) })).filter((m) => m.kind);
+  return list
+    .map((name) => ({ pref, name, kind: kindOf(pref, name, names), births: JP_BIRTH_WEIGHTS?.[`${pref}|${name}`] || 0 }))
+    .filter((m) => m.kind);
 });
-
-export function hasWorldPlaces(country) {
-  return !!world[WORLD_NAME_ALIASES[country.nameJa] || country.nameJa]?.length;
-}
+const JP_WEIGHTED = JP_MUNICIPALITIES.some((m) => m.births > 0);
 
 /**
- * 出生地を決める。戻り値: { text, basis }
- *   basis: 'births'（出生数比例） / 'uniform'（等確率の暫定） / 'country'（地名データなし）
+ * 日本の出生地。戻り値: { text, basis, region }
+ *   basis: 'births'（出生数比例） / 'uniform'（出生数データがない場合の等確率）
+ *   region: 出生環境（市区町村の種類から決める）
  */
-export function drawBirthplace(country, regionId, rng) {
-  if (country.code === '392') {
-    const kinds = JP_REGION_KINDS[regionId] || ['city'];
-    const pool = JP_MUNICIPALITIES.filter((m) => kinds.includes(m.kind));
-    const weightOf = (m) => JP_BIRTH_WEIGHTS?.[`${m.pref}|${m.name}`] || 0;
-    const weighted = JP_BIRTH_WEIGHTS && pool.some((m) => weightOf(m) > 0);
-    const m = weighted ? rng.weighted(pool, weightOf) : rng.pick(pool);
-    return { text: `日本・${m.pref}${m.name}`, basis: weighted ? 'births' : 'uniform' };
-  }
+export function drawJapanBirthplace(rng) {
+  const m = JP_WEIGHTED ? rng.weighted(JP_MUNICIPALITIES, (x) => x.births) : rng.pick(JP_MUNICIPALITIES);
+  return { text: `日本・${m.pref}${m.name}`, basis: JP_WEIGHTED ? 'births' : 'uniform', region: JP_KIND_REGION[m.kind] };
+}
+
+/** 海外の出生地。戻り値: { text, basis }（basis: 'uniform' / 'country'＝地域の一覧なし） */
+export function drawWorldBirthplace(country, rng) {
   const places = world[WORLD_NAME_ALIASES[country.nameJa] || country.nameJa];
   if (!places?.length) return { text: country.nameJa, basis: 'country' };
   return { text: `${country.nameJa}・${rng.pick(places)}`, basis: 'uniform' };

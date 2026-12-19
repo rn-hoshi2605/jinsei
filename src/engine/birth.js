@@ -1,5 +1,5 @@
 // B01 出生国の抽選 / B02 出生環境と本人
-import { drawBirthplace } from './birthplace.js';
+import { drawJapanBirthplace, drawWorldBirthplace } from './birthplace.js';
 import { COUNTRIES } from '../data/countries.js';
 import { REGIONS, PERSONALITIES, INVOLVEMENT, GENDERS, NAMES, NAME_POOL_BY_REGION } from '../data/world.js';
 import { JOBS, PARENT_ONLY_JOBS } from '../data/jobs.js';
@@ -69,7 +69,9 @@ export function makeIncome(state, job, rng) {
 export function generateBirth(rng, now = new Date()) {
   const country = drawCountry(rng);
   const tier = tierKey(country.incomeGroup);
-  const reg = rng.weighted(REGIONS, (r) => r.weight[tier]);
+  // 日本は出生数に比例して市区町村を選び、出生環境はその市区町村から決める
+  const jpPlace = country.code === JAPAN_CODE ? drawJapanBirthplace(rng) : null;
+  const reg = jpPlace ? REGIONS.find((r) => r.id === jpPlace.region) : rng.weighted(REGIONS, (r) => r.weight[tier]);
   const pool = namePoolFor(country);
   const family = rng.pick(pool.family);
   const gender = rng.pick(GENDERS).id;
@@ -180,7 +182,7 @@ export function generateBirth(rng, now = new Date()) {
   const father = state.family[0];
   const mother = state.family[1];
   const sibs = state.family.filter((f) => f.relation === 'sibling');
-  const bp = drawBirthplace(country, reg.id, rng);
+  const bp = jpPlace || drawWorldBirthplace(country, rng);
   state.birthplace = bp.text;
   state.birthplaceBasis = bp.basis;
   addTimeline(
