@@ -16,7 +16,7 @@ export function adultState({ seed = 1, age = 30, savings = 0, job = null, quals 
   p.savings = savings;
   p.edu = edu;
   p.quals = [...quals];
-  p.stats = { int: 55, soc: 55, health: 80, happy: 60 };
+  p.stats = { int: 55, sport:50, art:50, soc: 55, health: 80, happy: 60 };
   p.workYears = job ? 5 : 0;
   if (job) p.job = { jobId: job.id, title: job.title, baseSalary: job.salary, salary: job.salary, rank: 0, startAge: age - 5, yearsInJob: 5 };
   for (const f of s.family) f.age += age;

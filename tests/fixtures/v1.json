@@ -1,0 +1,112 @@
+{
+ "format": "jinsei-nanshume-save",
+ "version": 1,
+ "savedAt": "2026-12-19T14:58:56.072Z",
+ "life": {
+  "schema": 1,
+  "id": "life-mxujlo05-e62t",
+  "createdAt": "2026-12-19T14:58:56.069Z",
+  "phase": "actions",
+  "country": {
+   "code": "392",
+   "nameJa": "日本",
+   "nameEn": "Japan",
+   "region": "Eastern Asia",
+   "incomeGroup": "high",
+   "coef": {
+    "income": 1,
+    "cost": 1
+   }
+  },
+  "region": "urban",
+  "involvement": "warm",
+  "player": {
+   "id": "me",
+   "name": "伊藤 誠",
+   "gender": "m",
+   "personality": "cheerful",
+   "age": 0,
+   "stats": {
+    "int": 40,
+    "soc": 46,
+    "health": 64,
+    "happy": 78
+   },
+   "savings": 0,
+   "edu": "none",
+   "quals": [],
+   "school": null,
+   "job": null,
+   "jobHistory": [],
+   "workYears": 0,
+   "retired": false,
+   "ill": false,
+   "examPrep": 0,
+   "performance": 0,
+   "flags": {
+    "ronin": false
+   },
+   "applications": 0,
+   "rejections": 0
+  },
+  "family": [
+   {
+    "id": "fam-father",
+    "relation": "father",
+    "label": "父",
+    "gender": "m",
+    "name": "伊藤 湊",
+    "age": 25,
+    "jobId": "company_employee",
+    "jobTitle": "会社員",
+    "income": 524,
+    "alive": true,
+    "deathAge": null,
+    "retired": false
+   },
+   {
+    "id": "fam-mother",
+    "relation": "mother",
+    "label": "母",
+    "gender": "f",
+    "name": "伊藤 彩花",
+    "age": 27,
+    "jobId": "sales",
+    "jobTitle": "営業職",
+    "income": 486,
+    "alive": true,
+    "deathAge": null,
+    "retired": false
+   }
+  ],
+  "people": [],
+  "partnerId": null,
+  "year": {
+   "actionsMax": 1,
+   "actionsLeft": 1,
+   "ledger": {
+    "start": 0,
+    "extras": []
+   },
+   "listings": null,
+   "actionLog": []
+  },
+  "endQueue": [],
+  "lastEventIds": [],
+  "usedOnceEvents": [],
+  "pending": null,
+  "lastResult": null,
+  "lastYearSummary": null,
+  "timeline": [
+   {
+    "age": 0,
+    "type": "birth",
+    "text": "日本の都市部で、会社員の父（25歳）と営業職の母（27歳）のもとに生まれた。ひとりっ子として育った。"
+   }
+  ],
+  "ledgerHistory": [],
+  "seq": 0,
+  "rev": 0,
+  "death": null
+ }
+}

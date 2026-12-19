@@ -11,6 +11,7 @@ const seedParam = new URLSearchParams(location.search).get('seed');
 const rng = createRng(seedParam !== null && seedParam !== '' ? Number(seedParam) : undefined);
 
 const ui = {
+  running:false, speed:1, expanded:false,
   screen: 'title',
   tab: 'actions',
   current: null,
@@ -32,7 +33,18 @@ function currentSheet() {
   return null;
 }
 
+let timer;
+function schedule(){
+  clearTimeout(timer);
+  if(ui.saveError||document.hidden||ui.screen!=='life'||ui.current?.phase==='ended')ui.running=false;
+  if(ui.running&&!ui.busy&&!currentSheet()&&ui.tab==='actions'){
+    timer=setTimeout(()=>{
+      if(ui.running&&!ui.busy&&!document.hidden&&!currentSheet()&&ui.tab==='actions')handlers['next-year']();
+    },5000/ui.speed);
+  }
+}
 function render() {
+  schedule();
   let html = '';
   const s = ui.current;
   switch (ui.screen) {
@@ -52,7 +64,7 @@ function render() {
 }
 
 function setScreen(screen) {
-  ui.screen = screen;
+  ui.expanded=false;ui.notice=null;ui.screen = screen;
   ui.sheets = [];
   render();
   window.scrollTo(0, 0);
@@ -135,6 +147,7 @@ async function startDraft() {
     return;
   }
   ui.current = draft;
+  ui.running = true;
   ui.draft = null;
   ui.tab = 'actions';
   setScreen('life');
@@ -166,6 +179,11 @@ const PREVIEW_KINDS = new Set(['promotion', 'qualExam', 'treatment', 'propose', 
 const TARGET_KINDS = new Set(['spendTime', 'confess', 'enroll']);
 
 const handlers = {
+  play(){ui.running=!ui.running;ui.tab='actions';render()},
+  speed(n){ui.speed=Number(n);render()},
+  status(id){mutate(s=>G.setStatus(s,s.rev,id))},
+  policy(id){mutate(s=>G.setPolicy(s,s.rev,id))},
+  expand(){ui.expanded=true;render()},
   'new-life'() {
     ui.draft = generateBirth(rng);
     setScreen('birth');
@@ -222,7 +240,7 @@ const handlers = {
     render();
   },
   tab(arg) {
-    ui.tab = arg;
+    ui.tab = arg; if(arg!=='actions')ui.running=false;
     render();
   },
   'close-sheet'() {
@@ -244,6 +262,7 @@ const handlers = {
       doAction(id, {});
     }
   },
+  'confirm-care'(){doAction(ui.sheets.shift().actionId,{})},
   'do-action'(id) {
     ui.sheets.shift();
     doAction(id, {});
@@ -257,19 +276,25 @@ const handlers = {
     doAction('job_search', { listingId });
   },
   resolve(optionId) {
+    ui.expanded=false;
     mutate(
       (s) => G.resolvePending(s, s.rev, s.pending.id, optionId, rng),
       (before, next) => {
+        if(ui.running&&next.phase!=='ended'){
+          ui.notice=next.lastResult?.text;
+          return;
+        }
         ui.sheets.push({ type: 'result' });
-        if (yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+        if ((!ui.running||next.phase==='ended')&&yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
       },
     );
   },
   'next-year'() {
+    ui.notice=null;
     mutate(
-      (s) => G.advanceYear(s, s.rev, rng),
+      (s) => G.advanceYear(s, s.rev, rng,{routine:true}),
       (before, next) => {
-        if (yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+        if ((!ui.running||next.phase==='ended')&&yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
         ui.tab = 'actions';
       },
     );
@@ -305,6 +330,12 @@ function doAction(id, params) {
 app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled || ui.busy) return;
+  if(el.dataset.act==='action'&&['gym','checkup','leave'].includes(el.dataset.arg)){
+    const a=G.getActions(ui.current).find(x=>x.id===el.dataset.arg);
+    if(!a?.enabled)return;
+    dialog(a.label,[a.desc,a.cost?'費用 '+a.cost+'万円':'今年の給与は0円になります。'],{okAct:'confirm-care',okLabel:'実行する',actionId:a.id});
+    return;
+  }
   const fn = handlers[el.dataset.act];
   if (fn) fn(el.dataset.arg);
 });
@@ -335,7 +366,7 @@ app.addEventListener('change', async (ev) => {
 
 // 終了時（画面を離れるとき）にも保存する
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && ui.current && !ui.busy) store.writeState(ui.current).catch(() => {});
+  if(document.hidden){ui.running=false;clearTimeout(timer)}else render();
 });
 
 async function boot() {

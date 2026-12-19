@@ -140,7 +140,7 @@ test('T05 転職: 見送り・不採用・内定辞退では変化なし、承�
   start.player.job.baseSalary = 350;
   const listings = { age: start.player.age, items: [
     { id: 'L1', jobId: 'nurse', title: '看護師', salary: 500, applied: false },
-    { id: 'L2', jobId: 'medical_clerk', title: '医療事務', salary: 400, applied: false },
+    { id: 'L2', jobId: 'medical_clerk', title: '医療事務員', salary: 400, applied: false },
   ] };
   start.year.listings = listings;
   const view = G.jobListings(start);
@@ -154,7 +154,7 @@ test('T05 転職: 見送り・不採用・内定辞退では変化なし、承�
   assert.ok(G.jobListings(viewed).some((l) => l.eligible), '応募できる求人が少なくとも1件');
 
   // 見送り（何もしない）: 状態は不変
-  assert.equal(start.player.job.title, '医療事務');
+  assert.equal(start.player.job.title, '医療事務員');
 
   // 不採用
   const rejected = act(start, 'job_search', { listingId: 'L1' }, createScriptedRng([99]));
@@ -178,7 +178,7 @@ test('T05 転職: 見送り・不採用・内定辞退では変化なし、承�
   const accepted = resolve(offered, 'accept', createRng(1));
   assert.equal(accepted.player.job.jobId, 'nurse');
   assert.equal(accepted.player.job.salary, 500);
-  assert.equal(accepted.player.jobHistory.at(-1).title, '医療事務');
+  assert.equal(accepted.player.jobHistory.at(-1).title, '医療事務員');
   assert.equal(accepted.player.jobHistory.at(-1).salary, 350, '過去の年収を当時の値で残す');
 
   // 資格不足
@@ -311,6 +311,7 @@ test('T07 恋愛しない人生と、離婚後に再び交際する人生の両�
   s = advanceAll(s, rng);
   s = act(s, 'meet_people', {}, rng);
   const second = s.people.find((x) => x.status === 'acquaintance');
+  s = advanceAll(s, rng);
   s = act(s, 'confess', { personId: second.id }, createScriptedRng([0]));
   assert.equal(s.partnerId, second.id);
   const types = s.timeline.filter((t) => ['meet', 'dating', 'marriage', 'divorce'].includes(t.type)).map((t) => t.type);

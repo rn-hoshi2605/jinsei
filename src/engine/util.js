@@ -18,4 +18,4 @@ export function signed(n, unit = '') {
   return `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v).toLocaleString('ja-JP')}${unit}`;
 }
 
-export const STAT_LABELS = { int: '知力', soc: '対人能力', health: '健康', happy: '幸福度' };
+export const STAT_LABELS = { int: '知力', soc: '対人能力', sport:'運動能力', art:'芸術の才能', health: '健康', happy: '幸福度' };

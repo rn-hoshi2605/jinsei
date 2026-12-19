@@ -63,12 +63,12 @@ test('見送り・休息・辞退など本人が決める行為は抽選しな�
   assert.equal(q.player.job, null);
 });
 
-test('行動回数: 0〜3歳は年1回、4歳以上は年2回。行動を残して年を終えられる', () => {
+test('行動回数: 任意行動は年1回。行動を残して年を終えられる', () => {
   let s = generateBirth(createRng(2));
   assert.equal(s.year.actionsMax, 1);
   for (let i = 0; i < 4; i++) s = G.advanceYear(s, s.rev, createRng(i), { forceSurvive: true });
   assert.equal(s.player.age, 4);
-  assert.equal(s.year.actionsMax, 2);
+  assert.equal(s.year.actionsMax, 1);
 });
 
 test('きょうだいの名前が本人と重ならない', () => {

@@ -4,7 +4,7 @@ import { SCHOOLS } from '../data/education.js';
 import { EDU_LEVELS, QUALIFICATIONS, RANKS } from '../data/jobs.js';
 import { STAT_LABELS, yen } from './util.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export function region(state) {
   return REGIONS.find((r) => r.id === state.region) || REGIONS[1];
@@ -86,9 +86,11 @@ export function occupationLabel(state) {
   const p = state.player;
   if (p.school) return schoolLabel(p.school);
   if (p.job) return jobTitle(p.job);
-  if (p.retired) return '引退';
+  if (p.retired) return '引退・年金生活者';
   if (p.age < 6) return p.age < 3 ? '家庭で育つ' : '保育・幼児期';
-  return '無職';
+  if(p.lifeStatus==='専業主婦・主夫'&&partner(state)?.status!=='married')return '無職';
+  if(p.lifeStatus==='資産生活者'&&p.savings<=0)return '無職';
+  return p.lifeStatus||'無職';
 }
 
 export function qualLabels(p) {
@@ -101,7 +103,7 @@ export function snapshot(state) {
   const pt = partner(state);
   return {
     int: p.stats.int,
-    soc: p.stats.soc,
+    soc: p.stats.soc, sport:p.stats.sport, art:p.stats.art,
     health: p.stats.health,
     happy: p.stats.happy,
     savings: p.savings,
@@ -115,7 +117,7 @@ export function snapshot(state) {
 export function diffSnapshots(before, after) {
   const changed = [];
   const kept = [];
-  for (const k of ['int', 'soc', 'health', 'happy']) {
+  for (const k of ['int', 'soc', 'art', 'sport', 'health', 'happy']) {
     const d = after[k] - before[k];
     if (d !== 0) changed.push({ label: STAT_LABELS[k], text: `${before[k]} → ${after[k]}`, delta: d });
   }

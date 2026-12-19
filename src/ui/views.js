@@ -1,7 +1,8 @@
 // 画面の描画（HTML文字列を返す純粋な関数）
 import { COUNTRY_META } from '../data/countries.js';
 import { PERSONALITIES, INVOLVEMENT, GENDERS } from '../data/world.js';
-import { EDU_LEVELS } from '../data/jobs.js';
+import {policies} from "../engine/routine.js";
+import { employment, EDU_LEVELS } from '../data/jobs.js';
 import { yen, signed, STAT_LABELS } from '../engine/util.js';
 import {
   region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle,
@@ -18,6 +19,18 @@ const label = (list, id) => list.find((x) => x.id === id)?.label || '';
 const btn = (act, text, { arg = '', cls = '', disabled = false, extra = '' } = {}) =>
   `<button type="button" class="btn ${cls}" data-act="${act}" data-arg="${esc(arg)}"${disabled ? ' disabled' : ''} ${extra}>${text}</button>`;
 
+const level=n=>n===1?'日本と同程度':n<1?'日本より低め':'日本より高め';
+const gap=(a,b)=>a===b?'同い年':Math.abs(a-b)+'歳'+(a>b?'上':'下');
+function controls(s,ctx){
+ const d=s.routine;
+ return `<section class="flow">
+ <div class="flow-row">${btn('play',ctx.running?'Ⅱ 一時停止':'▶ 再生',{cls:'primary'})}
+ ${[1,2,5].map(n=>btn('speed',n+'倍',{arg:n,cls:ctx.speed===n?'selected':''})).join('')}</div>
+ ${s.player.age<4?'<div class="small">すくすく成長中。4歳から生活方針を選べます。</div>':
+ `<div class="flow-row plans">${Object.entries(policies).map(([id,name])=>btn('policy',name,{arg:id,cls:s.policy===id?'selected':''})).join('')}</div>`}
+ <div class="today" aria-live="polite">${esc(ctx.notice||(d?d.age+'歳　'+d.message:'日常は自動で進みます。大切な選択の前に一時停止します。'))}</div>
+ </section>`;
+}
 function fmtDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -45,13 +58,13 @@ export function titleView(ctx) {
     cont = `<div class="card">
       <div class="muted">${ended ? '終わった人生' : '続きがあります'}</div>
       <div class="big">${esc(s.player.name)}　${ended ? `享年${s.death.age}` : `${s.player.age}歳`}</div>
-      <div class="muted">${esc(s.country.nameJa)}・最終保存 ${esc(fmtDate(ctx.savedAt))}</div>
+      <div class="muted">${esc(s.birthplace||s.country.nameJa)}・最終保存 ${esc(fmtDate(ctx.savedAt))}</div>
     </div>`;
   } else if (ctx.loadError) {
     cont = `<div class="card warn" role="alert"><strong>保存データを読み込めません</strong><p>${esc(ctx.loadError)}</p><p>端末内のデータは消さずに残しています。</p>${ctx.loadRaw ? btn('export-raw', '元データを書き出す', { cls: 'small' }) : ''}</div>`;
   }
   return `<section class="screen title">
-    <h1 class="logo">人生、<br>何周目？</h1>
+    <div class="small muted">v1.1　・　自動進行</div><h1 class="logo">人生、<br>何周目？</h1>
     <p class="lead">生まれる場所は選べない。<br>そこからの道は、あなたが選ぶ。</p>
     ${cont}
     <div class="stack">
@@ -78,20 +91,20 @@ export function birthView(d) {
   return `<section class="screen">
     <h2>あなたが生まれる場所</h2>
     <div class="card">
-      <div class="big">${esc(d.country.nameJa)}</div>
-      <div class="muted">${esc(region(d).label)}・所得係数 ${d.country.coef.income}／物価係数 ${d.country.coef.cost}（ゲーム用の近似）</div>
+      <div class="big">${esc(d.birthplace||d.country.nameJa)}</div>
+      <div class="muted">${esc(region(d).label)}・所得は${level(d.country.coef.income)}、物価は${level(d.country.coef.cost)}（国別の目安）</div>
     </div>
     <h3>家族</h3>
     <div class="card"><ul class="plain">${parents.map(personRow).join('')}</ul>
       <p>世帯年収 <strong>${yen(householdIncome(d))}</strong>（父母の収入の合計）・家計は<strong>${esc(economyLabel(d))}</strong></p>
       <p>家庭の関わり方：${esc(label(INVOLVEMENT, d.involvement))}</p>
-      <p>きょうだい：${sibs.length ? sibs.map((s) => `${esc(s.label)}（${s.age}歳）`).join('、') : 'なし'}</p>
+      <p>きょうだい：${sibs.length ? sibs.map((s) => `${esc(s.label)}（${gap(s.age,0)}）`).join('、') : 'なし'}</p>
     </div>
     <h3>あなた</h3>
     <div class="card">
       <div class="big">${esc(p.name)}</div>
       <div class="muted">${esc(label(GENDERS, p.gender))}・${esc(label(PERSONALITIES, p.personality))}</div>
-      ${Object.entries(STAT_LABELS).map(([k, l]) => statBar(l, p.stats[k])).join('')}
+      ${Object.entries(STAT_LABELS).map(([k, l]) => (k==='health'?'<div class="well"></div>':'')+statBar(l, p.stats[k])).join('')}
       <p class="muted small">能力は生まれによって固定されず、これからの行動で変わる。</p>
     </div>
     <div class="stack">
@@ -118,18 +131,19 @@ export function lifeView(s, tab, ctx) {
   return `<section class="screen life">
     <header class="hud">
       <div class="hud-top"><span class="age">${p.age}<small>歳</small></span>
-        <div><div class="name">${esc(p.name)}</div><div class="muted small">${esc(s.country.nameJa)}・${esc(region(s).label)}</div></div>
+        <div><div class="name">${esc(p.name)}</div><div class="muted small">${esc(s.birthplace||s.country.nameJa)}・${esc(region(s).label)}</div></div>
         ${btn('menu', 'メニュー', { cls: 'small ghost' })}
       </div>
       <div class="hud-grid">
-        <div><span class="muted small">学校・職業</span><br>${esc(occupationLabel(s))}${p.job ? `<br><span class="small">年収${yen(p.job.salary)}</span>` : ''}</div>
+        <div><span class="muted small">学校・職業</span><br>${esc(occupationLabel(s))}${p.job ? `<br><span class="small">${esc(employment(p.job))}・${p.job.leave?"休職中（無給）":"年収"+yen(p.job.salary)}</span>` : ''}</div>
         <div><span class="muted small">貯金</span><br><strong>${yen(p.savings)}</strong>${p.ill ? '<br><span class="small">⚠ 病気療養中</span>' : ''}</div>
       </div>
-      ${Object.entries(STAT_LABELS).map(([k, l]) => statBar(l, p.stats[k])).join('')}
-      <div class="actions-left">残り行動 <strong>${left}</strong> / ${s.year.actionsMax} 回 <span class="muted small">（${esc(STAGE_LABELS[stage(s)])}）</span></div>
+      ${Object.entries(STAT_LABELS).map(([k, l]) => (k==='health'?'<div class="well"></div>':'')+statBar(l, p.stats[k])).join('')}
+      <div class="actions-left">任意の行動　残り <strong>${left}</strong> / ${s.year.actionsMax} 回 <span class="muted small">（${esc(STAGE_LABELS[stage(s)])}）</span></div>
     </header>
     ${ctx.saveError ? `<div class="card warn" role="alert"><strong>保存に失敗しました</strong><p class="small">${esc(ctx.saveError)}</p><div class="row">${btn('retry-save', '再試行', { cls: 'small' })}${btn('export', '書き出す', { cls: 'small' })}</div></div>` : ''}
-    <nav class="tabs" role="tablist">${tabs.map(([id, l]) => `<button type="button" role="tab" aria-selected="${tab === id}" class="tab${tab === id ? ' on' : ''}" data-act="tab" data-arg="${id}">${l}</button>`).join('')}</nav>
+    ${controls(s,ctx)}
+    <nav class="tabs"  role="tablist">${tabs.map(([id, l]) => `<button type="button" role="tab" aria-selected="${tab === id}" class="tab${tab === id ? ' on' : ''}" data-act="tab" data-arg="${id}">${l}</button>`).join('')}</nav>
     <div class="tab-body">${body}</div>
     <div class="next-bar">${btn('next-year', left > 0 ? `次の年へ（行動を${left}回残す）` : '次の年へ', { cls: 'primary wide' })}</div>
   </section>`;
@@ -137,8 +151,10 @@ export function lifeView(s, tab, ctx) {
 
 function actionsTab(s) {
   const acts = getActions(s);
+  const p=s.player;
+  const statuses=p.age>=18&&!p.school&&!p.job&&!p.retired?['無職','求職中','定職なし',...(partner(s)?.status==='married'?['専業主婦・主夫']:[]),...(p.savings>0?['資産生活者']:[])]:[];
   if (!acts.length) return '<p class="muted">今できる行動はない。「次の年へ」で進む。</p>';
-  return `<ul class="acts">${acts
+  return `${statuses.length?`<details class="card"><summary>生活状況を変更</summary><p class="small">プロフィールの表示だけを変更します。</p>${statuses.map(x=>btn('status',x,{arg:x,cls:'small'})).join(' ')}</details>`:''}<ul class="acts">${acts
     .map((a) => {
       const meta = [];
       if (a.cost) meta.push(`費用 ${yen(a.cost)}`);
@@ -169,7 +185,7 @@ function personCard(x) {
 }
 
 function peopleTab(s) {
-  const fam = s.family.map((f) => `<li>${esc(f.label)}　${esc(f.name)}　${f.alive ? `${f.age}歳・${esc(f.jobTitle)}${f.income ? `・年収${yen(f.income)}` : ''}` : `<span class="muted">${f.deathAge}歳で死去</span>`}</li>`).join('');
+  const fam = s.family.map((f) => `<li>${esc(f.label)}　${esc(f.name)}　${f.alive ? `${f.relation==='sibling'?gap(f.age,s.player.age):f.age+'歳'}・${esc(f.jobTitle)}${f.income ? `・年収${yen(f.income)}` : ''}` : `<span class="muted">${f.deathAge}歳で死去</span>`}</li>`).join('');
   const pt = partner(s);
   const act = activePeople(s);
   const past = s.people.filter((x) => !act.includes(x) && x.status !== 'drifted');
@@ -215,7 +231,7 @@ export function sheetView(sheet, s, ctx) {
   let inner = '';
   switch (sheet.type) {
     case 'result': inner = resultSheet(s.lastResult, s); break;
-    case 'pending': inner = pendingSheet(s.pending); break;
+    case 'pending': inner = pendingSheet(s.pending,ctx.expanded); break;
     case 'summary': inner = summarySheet(s); break;
     case 'jobs': inner = jobsSheet(s); break;
     case 'targets': inner = targetsSheet(s, sheet.actionId); break;
@@ -245,10 +261,13 @@ function resultSheet(r) {
     ${btn('close-sheet', '閉じる', { cls: 'primary wide' })}`;
 }
 
-function pendingSheet(pd) {
+function pendingSheet(pd,expanded) {
+  const more=pd.type==='scene'&&!expanded;
+  const choices=more?[...pd.options.slice(0,4),pd.options.at(-1)]:pd.options;
   return `<h3>${esc(pd.title)}</h3><p>${esc(pd.text)}</p>
     <p class="small muted">選ぶまで先に進めません。アプリを閉じても、この選択から再開できます。</p>
-    <ul class="opts">${pd.options
+     ${more?btn('expand','すべての選択肢を見る',{cls:'small'}):''}
+    <ul class="opts">${choices
       .map(
         (o) => `<li><button type="button" class="opt" data-act="resolve" data-arg="${esc(o.id)}"${o.disabled ? ' disabled' : ''}>
         <span class="act-l">${esc(o.label)}</span>
@@ -285,12 +304,12 @@ function jobsSheet(s) {
   const ls = jobListings(s);
   const canApply = s.year.actionsLeft > 0;
   return `<h3>求人</h3>
-    <p class="small">${p.job ? `現職：${esc(jobTitle(p.job))}・年収${yen(p.job.salary)}` : p.school ? `在学中：${esc(occupationLabel(s))}` : '現在：働いていない'}　／　学歴：${esc(EDU_LEVELS[p.edu].label)}　／　資格：${esc(qualLabels(p).join('、') || 'なし')}</p>
+    <p class="small">${p.job ? `現職：${esc(jobTitle(p.job))}・${esc(employment(p.job))}・${p.job.leave?"休職中（無給）":"年収"+yen(p.job.salary)}` : p.school ? `在学中：${esc(occupationLabel(s))}` : '現在：働いていない'}　／　学歴：${esc(EDU_LEVELS[p.edu].label)}　／　資格：${esc(qualLabels(p).join('、') || 'なし')}</p>
     <p class="small muted">応募すると行動回数を1回使う。${canApply ? '' : '今年の行動回数は残っていないため、応募は来年から。'}求人は年が変わると入れ替わる。</p>
     <ul class="opts">${ls
       .map(
         (l) => `<li class="opt-card">
-        <div class="act-l">${esc(l.title)}</div>
+        <div class="act-l">${esc(l.title)}・${esc(employment(l))}</div>
         <div>提示年収 <strong>${yen(l.salary)}</strong></div>
         <div class="act-m">${l.eligible ? pctBlock(l.pct, l.factors) : `<span class="act-x">応募できない：${esc(l.reasons.join('、'))}</span>`}</div>
         ${btn('apply', l.applied ? '応募済み' : '応募する', { arg: l.id, cls: 'small', disabled: !l.eligible || l.applied || !canApply })}
@@ -400,7 +419,7 @@ export function settingsView(ctx) {
       <p>${esc(m.coefNote)}</p>
     </div>
     <h3>このゲームについて</h3>
-    <div class="card small"><p>職業・金額・確率はゲーム用の架空値。西暦や実在の出来事は扱わない。年収・結婚・学歴を勝敗や点数にしない。</p><p>版：v1.0（保存形式 版1）</p></div>
+    <div class="card small"><p>職業・金額・確率はゲーム用の架空値。西暦や実在の出来事は扱わない。年収・結婚・学歴を勝敗や点数にしない。</p><p>版：v1.1（保存形式 版2）</p></div>
     ${btn('to-title', 'タイトルへ戻る', { cls: 'wide' })}
   </section>`;
 }

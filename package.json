@@ -1,6 +1,6 @@
 {
   "name": "jinsei-nanshume",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "人生、何周目？ — スマートフォン向けの人生シミュレーション（静的Webアプリ）",
   "type": "module",

@@ -12,7 +12,7 @@ import { createPerson, addAcquaintance, endRelationship, marry } from './romance
 
 export const EVENT_CHANCE = 0.55; // 年末にランダムイベントが起きる確率（暫定）
 
-const STATS = ['int', 'soc', 'health', 'happy'];
+const STATS = ['int', 'soc', 'art', 'sport', 'health', 'happy'];
 const TAG_STAT = { study: 'int', social: 'soc', health: 'health', rest: 'happy', work: null, exam: null };
 
 /** 高い能力ほど伸びにくい（70で約2/3、90で約1/3） */

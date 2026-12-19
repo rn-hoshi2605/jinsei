@@ -54,6 +54,7 @@ export const PUBLIC_SUPPORT = 120; // 収入がなく貯金がマイナスの成
 
 export function annualIncome(state) {
   const p = state.player;
+  if(p.job?.leave)return {amount:0,label:'休職中（無給）'};
   if (p.job) return { amount: p.job.salary, label: `給与（${p.job.title}）` };
   if (p.age >= 65) return { amount: pension(state), label: '年金' };
   if (p.age >= 18 && !p.school && p.savings < 0) return { amount: scaleIncome(state, PUBLIC_SUPPORT), label: '公的な生活支援', support: true };

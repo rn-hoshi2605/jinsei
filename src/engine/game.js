@@ -1,6 +1,7 @@
 // ゲーム進行のAPI。UIはこのモジュールの関数だけで状態を変更する。
 // すべての変更関数は (state, rev, ...) を受け取り、新しい state を返す（元の state は変更しない）。
 // rev が現在の state.rev と一致しないときは拒否する（連打・二重送信で結果や費用を重複させない）。
+import {routine,chooseScene,respond} from './routine.js';
 import { ACTIONS, actionById } from '../data/actions.js';
 import { SCHOOLS } from '../data/education.js';
 import { jobById, RANKS } from '../data/jobs.js';
@@ -35,6 +36,22 @@ export class GameError extends Error {
   }
 }
 
+export function setStatus(state,rev,value){
+  const s=begin(state,rev),p=s.player;
+  if(isBlocked(s)||p.job||p.school||p.retired||p.age<18||
+     !['求職中','定職なし','無職','資産生活者','専業主婦・主夫'].includes(value)||
+     (value==='専業主婦・主夫'&&partner(s)?.status!=='married')||
+     (value==='資産生活者'&&p.savings<=0))throw new GameError('status','変更できません');
+  p.lifeStatus=value;
+  return commit(s);
+}
+export function setPolicy(state,rev,policy){
+  const next=begin(state,rev);
+  if(isBlocked(next)||!['balance','int','soc','art','sport'].includes(policy))throw new GameError('policy','方針を変更できません。');
+  next.policy=policy;
+  return commit(next);
+}
+
 function begin(state, rev) {
   if (state.rev !== rev) throw new GameError('stale', 'この操作はすでに処理されています。');
   const s = clone(state);
@@ -54,6 +71,7 @@ export function getActions(state) {
   const out = [];
   for (const def of ACTIONS) {
     if (!checkWhen(state, def.when)) continue;
+    if(p.job?.leave?['work_hard','promotion','leave'].includes(def.id):def.id==='resume')continue;
     const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, cost: def.cost ? scaleCost(state, def.cost) : 0, enabled: true, reason: null };
     if (def.kind === 'jobSearch') {
       item.canApply = state.year.actionsLeft > 0;
@@ -171,6 +189,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       pay();
       if (def.income) applyExtra(s, 'アルバイト代', scaleIncome(s, def.income) || 1);
       res.notes = applyEffects(s, def.effects, rng, { tag: def.tag, label: def.label });
+      if(def.id==='leave'||def.id==='resume')p.job.leave=def.id==='leave';
       res.text = flavorText(def.id);
       break;
     }
@@ -357,6 +376,8 @@ function offerNote(state, listing) {
 }
 
 const FLAVOR = {
+  leave:'仕事を休むことにした。',resume:'職場に戻った。',
+  gym:'ジムを1年契約した。',checkup:'健康診断を受けた。',drawing:'絵を描いた。',
   picture_books: '家族に絵本を読んでもらった。', play_outside: '外で思いきり遊んだ。', family_play: '家族とゆっくり遊んだ。',
   park_friends: '公園で友だちと遊んだ。', study: '机に向かって勉強した。', reading: '本を読んで過ごした。',
   play_friends: '友だちと遊んだ。', sports: '体を動かした。', career_talk: '先生や家族に進路を相談した。',
@@ -377,13 +398,16 @@ export function advanceYear(state, rev, rng, opts = {}) {
   const s = begin(state, rev);
   if (s.phase !== 'actions') throw new GameError('phase', '年末の処理中です。');
   if (s.pending) throw new GameError('pending', '先に選択を終えてください。');
+  if(opts.routine)routine(s,rng);
   s.phase = 'yearEnd';
   s.yearNotes = [];
   s.yearEventIds = [];
   s.endQueue = [];
   if (s.player.school || s.player.age === 5 || s.player.flags.ronin) s.endQueue.push({ type: 'school' });
   if (!opts.forceNoEvent) {
-    const ev = pickRandomEvent(s, rng);
+    const scene=opts.routine&&rng.chance(.29)?chooseScene(s,rng):null;
+    if(scene)s.endQueue.push({type:'scene',scene});
+    const ev = !scene&&pickRandomEvent(s, rng);
     if (ev) s.endQueue.push({ type: 'event', id: ev.id });
   }
   s.endQueue.push({ type: 'settle' });
@@ -396,6 +420,7 @@ function processQueue(s, rng, opts) {
   while (!s.pending && s.phase === 'yearEnd' && s.endQueue.length) {
     const item = s.endQueue.shift();
     if (item.type === 'school') handleSchool(s, rng);
+    else if(item.type==='scene') makePending(s,item.scene);
     else if (item.type === 'event') handleEvent(s, item, rng);
     else if (item.type === 'settle') settle(s, rng, opts);
   }
@@ -454,7 +479,7 @@ function settle(s, rng, opts) {
   const p = s.player;
   const ledger = settleYear(s);
   s.ledgerHistory.push(ledger);
-  if (p.job) {
+  if (p.job&&!p.job.leave) {
     p.job.yearsInJob += 1;
     p.workYears += 1;
     p.job.baseSalary = Math.round(p.job.baseSalary * 1.015);
@@ -528,7 +553,7 @@ function updateFamily(s, rng, opts) {
       if (f.age === 6 && !f.jobId) f.jobTitle = '学生';
       if (f.age === 20 && !f.jobId) {
         f.jobId = 'company_employee';
-        f.jobTitle = rng.pick(['会社員', '販売員', '看護師', '公務員', '自営業', '大学生']);
+        f.jobTitle = '一般事務員';
       }
       continue;
     }
@@ -541,7 +566,7 @@ function updateFamily(s, rng, opts) {
       f.income = Math.max(1, Math.round(f.income * (0.97 + rng.next() * 0.09)));
     } else if (f.jobId === 'job_seeking' && rng.chance(0.3)) {
       f.jobId = 'company_employee';
-      f.jobTitle = '会社員';
+      f.jobTitle = '一般事務員';
       f.income = Math.max(1, scaleIncome(s, 380));
       s.yearNotes.push(`${f.label}が新しい仕事に就いた。`);
     }
@@ -631,6 +656,7 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
       }
       break;
     }
+    case 'scene': res.text=respond(s,pd,opt);break;
     case 'event': {
       const ev = eventById(pd.eventId);
       const out = resolveEventChoice(s, ev, optionId, pd.ctx, rng, r);

@@ -5,7 +5,7 @@ import { clampPct } from './rng.js';
 import { eduRank, incomeCoef, addTimeline, jobTitle, nextId } from './state.js';
 import { STAT_LABELS, yen } from './util.js';
 
-export const LISTING_COUNT = [2, 3];
+export const LISTING_COUNT = [3, 3];
 
 export function jobEligibility(state, job) {
   const p = state.player;
@@ -71,7 +71,7 @@ export function generateListings(state, rng) {
   }
   return {
     age: p.age,
-    items: picked.map((j) => ({ id: nextId(state, 'job'), jobId: j.id, title: j.title, salary: offerSalary(state, j, rng), applied: false })),
+    items: picked.map((j) => ({ id: nextId(state, 'job'), jobId: j.id, contract:rng.chance(.2)?'契約社員':'正社員', title: j.title, salary: offerSalary(state, j, rng), applied: false })),
   };
 }
 
@@ -90,7 +90,7 @@ export function acceptOffer(state, listing) {
     endCurrentJob(state, '転職');
     notes.push('前の勤務先を退職した。');
   }
-  if (p.school) {
+  if (p.school && listing.jobId!=='part_time') {
     const def = SCHOOLS[p.school.id];
     if (p.school.yearsDone + 1 >= def.years) {
       p.school.graduateThenWork = true;
@@ -106,7 +106,8 @@ export function acceptOffer(state, listing) {
     addTimeline(state, 'reemploy', `${p.age}歳で再就職した。`);
   }
   p.flags.ronin = false;
-  p.job = { jobId: listing.jobId, title: listing.title, baseSalary: listing.salary, salary: listing.salary, rank: 0, startAge: p.age, yearsInJob: 0 };
+  p.lifeStatus=null;
+  p.job = { contract:listing.contract||'正社員', jobId: listing.jobId, title: listing.title, baseSalary: listing.salary, salary: listing.salary, rank: 0, startAge: p.age, yearsInJob: 0 };
   p.performance = 0;
   addTimeline(state, 'job_start', `${listing.title}として働き始めた（年収${yen(listing.salary)}）。`, { jobId: listing.jobId, salary: listing.salary });
   return notes;

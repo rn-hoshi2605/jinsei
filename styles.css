@@ -135,3 +135,14 @@ summary { cursor: pointer; min-height: 32px; }
 .kept { color: var(--muted); font-size: .9rem; }
 .bio p { margin: 8px 0; }
 .review .stack { margin-bottom: 40px; }
+
+.well{border-top:1px solid var(--line);margin:8px 0}
+.flow{margin:10px 0;padding:12px;background:#e4eee9;border-radius:14px}
+.flow-row{display:flex;gap:5px;margin-bottom:9px}
+.flow-row .btn{flex:1;padding:6px 2px;min-height:39px;font-size:14px}
+.flow-row .primary{flex:1.9}
+.plans .btn{font-size:13px}
+.plans .btn:first-child{flex:1.55}
+.flow .selected{background:#204f46;border-color:#204f46;color:white}
+.today{font-size:14px;line-height:1.5;border-left:3px solid #639e85;padding-left:9px}
+@media(max-width:360px){.flow-row{flex-wrap:wrap}.flow-row .btn{min-width:50px}}

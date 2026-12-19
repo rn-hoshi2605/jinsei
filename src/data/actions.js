@@ -5,9 +5,14 @@
 // IDは保存データ（年表など）から参照されるので変更しない。
 
 export const ACTIONS = [
+  {id:'leave',label:'休職する',desc:'職場に籍を残す。復職するまで無給',when:{employed:true}},
+  {id:'resume',label:'復職する',desc:'元の職場で仕事を再開する',when:{employed:true}},
+  {id:'gym', label:'ジムを契約する', desc:'今年分のみ・健康が上がる。自動更新なし',when:{minAge:18},cost:10,effects:{health:[5,5]}},
+  {id:'checkup',label:'健康診断に行く',desc:'体の調子を確認する',when:{minAge:18},cost:1,effects:{health:[3,3]}},
+  {id:'drawing',label:'絵を描く',desc:'色や形の表現を学ぶ',when:{minAge:4},effects:{art:[3,5]}},
   // 0〜5歳
   { id: 'picture_books', label: '絵本を読んでもらう', desc: '言葉や物語にふれる', when: { maxAge: 5 }, tag: 'study', effects: { int: [3, 5], happy: [1, 2] } },
-  { id: 'play_outside', label: '外で遊ぶ', desc: '体を動かして遊ぶ', when: { maxAge: 5 }, tag: 'health', effects: { health: [3, 5], happy: [1, 3] } },
+  { id: 'play_outside', label: '外で遊ぶ', desc: '体を動かして遊ぶ', when: { maxAge: 5 }, tag: 'sport', effects: { sport: [3, 5], happy: [1, 3] } },
   { id: 'family_play', label: '家族と遊ぶ', desc: '家族とゆっくり過ごす', when: { maxAge: 5 }, tag: 'social', effects: { happy: [3, 5], soc: [1, 2] } },
   { id: 'park_friends', label: '公園で友だちと遊ぶ', desc: '同じ年ごろの子と遊ぶ', when: { minAge: 3, maxAge: 5 }, tag: 'social', effects: { soc: [3, 5], happy: [1, 3] } },
 
@@ -15,7 +20,7 @@ export const ACTIONS = [
   { id: 'study', label: '勉強する', desc: '授業の復習や課題に取り組む', when: { minAge: 6, student: true }, tag: 'study', effects: { int: [3, 6], happy: [-2, 0] } },
   { id: 'reading', label: '読書する', desc: '本を読んで知識を広げる', when: { minAge: 6 }, tag: 'study', effects: { int: [2, 3], happy: [1, 2] } },
   { id: 'play_friends', label: '友人と遊ぶ', desc: '友だちと過ごす', when: { minAge: 6, maxAge: 17 }, tag: 'social', effects: { soc: [3, 5], happy: [2, 4] } },
-  { id: 'sports', label: '運動する', desc: '体を動かして健康を保つ', when: { minAge: 6 }, tag: 'health', effects: { health: [3, 5], happy: [0, 2] } },
+  { id: 'sports', label: '運動する', desc: '運動能力を磨く', when: { minAge: 6 }, tag: 'sport', effects: { sport: [3, 5], happy: [0, 2] } },
   { id: 'career_talk', label: '進路相談をする', desc: '先生や家族と将来について話す', when: { minAge: 12, maxAge: 17, student: true }, tag: 'exam', effects: { examPrep: [3, 4], int: [0, 1] }, note: '次の受験の成功確率が少し上がる' },
   { id: 'exam_prep', label: '受験勉強をする', desc: '入学試験に向けて集中して勉強する', when: { examYear: true }, tag: 'exam', effects: { examPrep: [5, 8], int: [1, 3], happy: [-3, -1] }, note: '次の受験の成功確率が上がる' },
   { id: 'teen_job', label: 'アルバイトをする', desc: '放課後や休日に働く', when: { minAge: 16, maxAge: 17, student: true }, tag: 'work', income: 30, effects: { soc: [1, 2], happy: [0, 1], int: [-1, 0] } },

@@ -9,7 +9,12 @@ export const SAVE_VERSION = SCHEMA_VERSION;
  * 旧版 → 新版の変換。キーは変換元の版番号。
  * 例: 1: (life) => { life.newField = ...; life.schema = 2; return life; }
  */
-export const MIGRATIONS = {};
+export const MIGRATIONS = {1(life){
+  life.schema=2;
+  life.policy='balance';
+  Object.assign(life.player.stats,{art:50,sport:50});
+  return life;
+}};
 
 export class SaveError extends Error {
   constructor(code, message) {
@@ -72,12 +77,14 @@ export function validateLife(s) {
   req(isInt(s.rev ?? 0, 0, 1e9), 'rev');
   req(s.country && isStr(s.country.code) && COUNTRIES.some((c) => c.code === s.country.code), '国');
   req(s.country && s.country.coef && typeof s.country.coef.income === 'number' && typeof s.country.coef.cost === 'number', '国の係数');
+  req(['balance','art','sport','soc','int'].includes(s.policy),'生活方針');
+  req(!s.seenScenes||Array.isArray(s.seenScenes),'場面');
   req(isStr(s.region), '地域');
   const p = s.player;
   if (!p || typeof p !== 'object') return [...e, '本人'];
   req(isStr(p.name) && p.name.length > 0, '名前');
   req(isInt(p.age, 0, 130), '年齢');
-  req(p.stats && ['int', 'soc', 'health', 'happy'].every((k) => isInt(p.stats[k], 0, 100)), '能力値');
+  req(p.stats && ['int', 'soc', 'art', 'sport', 'health', 'happy'].every((k) => isInt(p.stats[k], 0, 100)), '能力値');
   req(Number.isInteger(p.savings) && Math.abs(p.savings) < MONEY, '貯金');
   req(Array.isArray(p.quals) && p.quals.every(isStr), '資格');
   req(Array.isArray(p.jobHistory), '職歴');

@@ -1,4 +1,6 @@
 // B01 出生国の抽選 / B02 出生環境と本人
+import regions from '../data/worldList.js';
+const aliases={'アメリカ合衆国':'アメリカ','大韓民国':'韓国','朝鮮民主主義人民共和国':'北朝鮮','南アフリカ':'南アフリカ共和国','セントクリストファー・ネイビス':'セントクリストファー・ネービス','セントビンセントおよびグレナディーン諸島':'セントビンセント・グレナディーン'};
 import { COUNTRIES } from '../data/countries.js';
 import { REGIONS, PERSONALITIES, INVOLVEMENT, GENDERS, NAMES, NAME_POOL_BY_REGION } from '../data/world.js';
 import { JOBS, PARENT_ONLY_JOBS } from '../data/jobs.js';
@@ -75,7 +77,7 @@ export function generateBirth(rng, now = new Date()) {
   const involvement = rng.pick(INVOLVEMENT);
 
   const state = {
-    schema: SCHEMA_VERSION,
+    schema: SCHEMA_VERSION, policy:'balance',
     id: `life-${now.getTime().toString(36)}-${rng.int(0, 1e6).toString(36)}`,
     createdAt: now.toISOString(),
     phase: 'actions',
@@ -110,7 +112,7 @@ export function generateBirth(rng, now = new Date()) {
     gender,
     personality: rng.pick(PERSONALITIES).id,
     age: 0,
-    stats: {
+    stats: { sport:rng.int(30,70), art:rng.int(30,70),
       int: clampStat(stat(48, 18) + (involvement.start.int || 0)),
       soc: clampStat(stat(48, 18) + (involvement.start.soc || 0)),
       health: stat(75, 18),
@@ -141,9 +143,11 @@ export function generateBirth(rng, now = new Date()) {
   ];
   for (const par of parents) {
     const job = pickAdultJob(rng, par.age);
+    let parentName=makeName(pool,par.gender,family,rng);
+    for(let n=0;n<20&&(parentName===state.player.name||state.family.some(x=>x.name===parentName));n++) parentName=makeName(pool,par.gender,family,rng);
     state.family.push({
       id: `fam-${par.relation}`, relation: par.relation, label: par.label, gender: par.gender,
-      name: makeName(pool, par.gender, family, rng), age: par.age,
+      name: parentName, age: par.age,
       jobId: job.id, jobTitle: job.title, income: makeIncome(state, job, rng),
       alive: true, deathAge: null, retired: false,
     });
@@ -177,11 +181,13 @@ export function generateBirth(rng, now = new Date()) {
   const father = state.family[0];
   const mother = state.family[1];
   const sibs = state.family.filter((f) => f.relation === 'sibling');
+  const places=regions[aliases[country.nameJa]||country.nameJa];
+  state.birthplace=places?.length?country.nameJa+'・'+rng.pick(places):country.nameJa;
   addTimeline(
     state,
     'birth',
-    `${state.country.nameJa}の${reg.label}で、${father.jobTitle}の父（${father.age}歳）と${mother.jobTitle}の母（${mother.age}歳）のもとに生まれた。` +
-      (sibs.length ? `${sibs.map((s) => `${s.age}歳の${s.label}`).join('、')}がいた。` : 'ひとりっ子として育った。'),
+    `${state.birthplace}で、${father.jobTitle}の父（${father.age}歳）と${mother.jobTitle}の母（${mother.age}歳）のもとに生まれた。` +
+      (sibs.length ? `${sibs.map((s) => `${s.label}（${s.age}歳上）`).join('、')}がいた。` : 'ひとりっ子として育った。'),
   );
   return state;
 }
@@ -199,7 +205,7 @@ export function birthProfile(state) {
 /** 年初の状態 */
 export function newYear(state) {
   const age = state.player.age;
-  const max = age <= 3 ? 1 : 2;
+  const max = 1;
   return {
     actionsMax: max,
     actionsLeft: max,

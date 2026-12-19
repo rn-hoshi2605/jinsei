@@ -1,6 +1,6 @@
 // オフライン対応。初回読込で全ファイルをキャッシュし、以後は通信がなくても起動できる。
 // PRECACHE と VERSION は tools/build_sw.mjs が生成する。
-const VERSION = '2276e6e7b66a';
+const VERSION = 'd96dbc6efde5';
 const PRECACHE = [
   "./",
   "index.html",
@@ -10,8 +10,13 @@ const PRECACHE = [
   "src/data/countries.js",
   "src/data/education.js",
   "src/data/events.js",
+  "src/data/eventsList.js",
   "src/data/jobs.js",
+  "src/data/jobsList.js",
+  "src/data/jpList.js",
+  "src/data/kidsList.js",
   "src/data/world.js",
+  "src/data/worldList.js",
   "src/engine/autobio.js",
   "src/engine/birth.js",
   "src/engine/career.js",
@@ -22,6 +27,7 @@ const PRECACHE = [
   "src/engine/mortality.js",
   "src/engine/rng.js",
   "src/engine/romance.js",
+  "src/engine/routine.js",
   "src/engine/save.js",
   "src/engine/school.js",
   "src/engine/state.js",
