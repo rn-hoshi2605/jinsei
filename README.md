@@ -3,6 +3,8 @@
 生まれる場所や家庭は選べない。同じ境遇からでも、選んだ行動と偶然の出会いによって、違う人生を歩める。0歳から人生の終わりまで遊ぶ、スマートフォン向けのシミュレーションゲーム（日本語の静的Webアプリ）。
 
 - 出生国は国連 WPP 2024 の年間出生数で抽選する（日本50％／海外50％、236の国・地域）
+- v1.1: 日常は自動で進む（1倍・2倍・5倍・一時停止）。4歳から生活方針（学習・運動・交流・芸術・バランス）を選び、大切な選択や家族の死去などで自動的に止まる
+- v1.1: 出生地は日本なら都道府県・市区町村まで表示する（市区町村別の出生数による重み付けは未対応。[docs/V11_DEV.md](docs/V11_DEV.md)）
 - 受験・採用・昇進・告白・プロポーズなどの挑戦では、成功確率を整数％で先に表示し、その値で1回だけ抽選する
 - 年収・結婚・学歴を点数にしない。最後に、実際に起きた出来事だけから年表と自伝を作る
 - 端末内（IndexedDB）に自動保存する。JSONでバックアップ・復元できる。初回読込後はオフラインでも遊べる
@@ -31,24 +33,24 @@ npm run serve
 ## テスト
 
 ```bash
-npm test           # 受け入れ条件 T01〜T10 と規則の単体テスト
+npm test           # 受け入れ条件 T01〜T10、規則、v1.1 の追加分の単体テスト
 npm run test:e2e   # 画面の受け入れテスト（Playwright と Chromium が必要）
 ```
 
-結果と未確認事項は [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) にある。URL に `?seed=123` を付けると、乱数を固定して遊べる（テスト用）。
+結果と未確認事項は [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)（v1.0）と [docs/V11_DEV.md](docs/V11_DEV.md)（v1.1）にある。URL に `?seed=123` を付けると、乱数を固定して遊べる（テスト用）。
 
 ## 構成
 
 | パス | 内容 |
 |---|---|
 | `index.html`, `styles.css`, `manifest.webmanifest`, `sw.js`, `icons/` | アプリの外枠、PWA、オフライン対応 |
-| `src/data/` | 国・職業・学校・行動・イベントの定義（IDは保存データから参照されるので変更しない） |
+| `src/data/` | 国・職業・学校・行動・イベントの定義と、v1.1 のルール表（`routineRules.js`・`jobCategories.js`・`birthplaceRules.js`）。IDは保存データから参照されるので変更しない |
 | `src/engine/` | 判定と進行（画面から独立。乱数は引数で受け取る） |
 | `src/ui/` | 画面の描画、操作、IndexedDB への保存 |
 | `tests/` | 自動テスト |
 | `tools/` | 国データ・アイコン・Service Worker の生成スクリプト |
 | `data-raw/` | 国連データから抽出した元データとライセンス |
-| `docs/` | [データの出典と加工の記録](docs/DATA.md)、[国の一覧と確率](docs/COUNTRIES.md)、[テスト結果](docs/TEST_RESULTS.md) |
+| `docs/` | [データの出典と加工の記録](docs/DATA.md)、[国の一覧と確率](docs/COUNTRIES.md)、[テスト結果](docs/TEST_RESULTS.md)、[v1.1 開発記録](docs/V11_DEV.md) |
 
 ## 暫定仕様（要件「暫定」の実装値）
 

@@ -25,3 +25,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
+
+## 地名・職業・遊び・場面の一覧（v1.1 開発版から取り込み・出典確認中）
+
+- `src/data/jpList.js`（都道府県・市区町村名）、`src/data/worldList.js`（国内の地域名）、`src/data/jobsList.js`、`src/data/kidsList.js`、`src/data/eventsList.js` は、v1.1 開発版（ChatGPT で作成）から取り込んだ。
+- 地名一覧の出典とライセンスは未確認。公開前に確認し、ここに記載すること。
+- 市区町村別の出生数は使っていない（統計データ未取得）。出生地の抽選方法は `src/data/birthplaceRules.js` を参照。
