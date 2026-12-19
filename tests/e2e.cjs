@@ -1,4 +1,4 @@
-// ブラウザでの受け入れテスト（T02/T08/T09/T11 の画面部分）。
+// ブラウザでの受け入れテスト（T02/T08/T09/T11 の画面部分と v1.1 の自動進行・旧データ移行）。
 // 実行: node tests/e2e.cjs   （Playwright と Chromium が必要）
 // GitHub Pages と同じく /jinsei/ のサブパスで配信し、幅375pxで操作する。
 const http = require('node:http');
@@ -68,6 +68,52 @@ async function closeSheets(page) {
 async function noHorizontalScroll(page, label) {
   const w = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(w <= 375, `${label}: 横スクロールが発生（scrollWidth=${w}）`);
+}
+
+async function age(page) {
+  return Number((await page.locator('.age').innerText()).replace(/\D/g, ''));
+}
+
+async function playLabel(page) {
+  return (await page.locator('[data-act="play"]').innerText()).trim();
+}
+
+/** 自動進行中に出た選択（場面・イベント）は先頭の選択肢で答える */
+async function answerPending(page) {
+  const r = page.locator('.sheet [data-act="resolve"]:not([disabled])');
+  if (await r.count()) {
+    await r.first().click();
+    await settle(page);
+    return true;
+  }
+  return false;
+}
+
+function idbGet(page) {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('jinsei-nanshume', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('saves');
+    req.onsuccess = () => {
+      const g = req.result.transaction('saves').objectStore('saves').get('current');
+      g.onsuccess = () => { req.result.close(); resolve(g.result || null); };
+      g.onerror = () => reject(g.error);
+    };
+    req.onerror = () => reject(req.error);
+  }));
+}
+
+function idbPut(page, rec) {
+  return page.evaluate((rec) => new Promise((resolve, reject) => {
+    const req = indexedDB.open('jinsei-nanshume', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('saves');
+    req.onsuccess = () => {
+      const t = req.result.transaction('saves', 'readwrite');
+      t.objectStore('saves').put(rec, 'current');
+      t.oncomplete = () => { req.result.close(); resolve(); };
+      t.onerror = () => reject(t.error);
+    };
+    req.onerror = () => reject(req.error);
+  }), rec);
 }
 
 (async () => {
@@ -249,6 +295,126 @@ async function noHorizontalScroll(page, label) {
     assert.match(text, /自伝/);
     await noHorizontalScroll(page, '振り返り');
     if (shots) await page.screenshot({ path: path.join(shots, 'review.png'), fullPage: true });
+  });
+
+
+  await step('v1.1 自動進行: 再生・5倍速・一時停止・タブ切替で停止（375px）', async () => {
+    await clickAct(page, 'new-life');
+    await clickAct(page, 'confirm-birth');
+    if (await page.locator('.sheet [data-act="confirm-birth-ok"]').count()) await clickAct(page, 'confirm-birth-ok');
+    await page.waitForSelector('.life');
+    assert.equal(await playLabel(page), 'Ⅱ 一時停止', '新しい人生は自動で進み始める');
+    await clickAct(page, 'speed', 5);
+    assert.equal(await page.locator('[data-act="speed"][data-arg="5"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('[data-act="speed"][data-arg="1"]').getAttribute('aria-pressed'), 'false');
+    const a0 = await age(page);
+    const t0 = Date.now();
+    while ((await age(page)) < a0 + 3 && Date.now() - t0 < 9000) {
+      await answerPending(page);
+      await page.waitForTimeout(200);
+    }
+    assert.ok((await age(page)) >= a0 + 3, `操作なしで年齢が進む（${a0}→${await age(page)}）`);
+    await noHorizontalScroll(page, '自動進行');
+    await clickAct(page, 'play');
+    assert.equal(await playLabel(page), '▶ 再生');
+    const a1 = await age(page);
+    await page.waitForTimeout(2500);
+    assert.equal(await age(page), a1, '一時停止中は進まない');
+    while ((await age(page)) < 5) {
+      await clickAct(page, 'next-year');
+      while (await answerPending(page));
+      await closeSheets(page);
+    }
+    assert.ok(await page.locator('[data-act="policy"][data-arg="art"]').count(), '4歳から生活方針を選べる');
+    await clickAct(page, 'policy', 'art');
+    assert.equal(await page.locator('[data-act="policy"][data-arg="art"]').getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('[data-act="policy"][data-arg="art"]').innerText(), /✓/);
+    if (shots) await page.screenshot({ path: path.join(shots, 'life-auto.png'), fullPage: true });
+    await clickAct(page, 'play');
+    await clickAct(page, 'tab', 'people');
+    await clickAct(page, 'tab', 'actions');
+    assert.equal(await playLabel(page), '▶ 再生', 'タブを切り替えると停止');
+    await clickAct(page, 'tab', 'timeline');
+    await noHorizontalScroll(page, '年表');
+    if (shots) await page.screenshot({ path: path.join(shots, 'timeline.png') });
+    await clickAct(page, 'tab', 'actions');
+  });
+
+  await step('v1.1 画面を隠すと一時停止して保存する', async () => {
+    await clickAct(page, 'play');
+    const before = (await idbGet(page)).savedAt;
+    await page.waitForTimeout(20);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(400);
+    const after = (await idbGet(page)).savedAt;
+    assert.notEqual(after, before, '隠したときに保存される');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await settle(page);
+    assert.equal(await playLabel(page), '▶ 再生');
+  });
+
+  await step('v1.1 家族が亡くなった年は自動進行が止まり、まとめを表示する', async () => {
+    let d = generateBirth(createRng(21));
+    Object.assign(d.player, { age: 40, edu: 'high', savings: 300 });
+    d.player.stats.health = 90;
+    for (const f of d.family) f.age = 115;
+    d.year = { actionsMax: 1, actionsLeft: 1, ledger: { start: 300, extras: [] }, listings: null, actionLog: [] };
+    const f = path.join(tmp, 'elder.json');
+    fs.writeFileSync(f, toJsonText(d));
+    await clickAct(page, 'menu');
+    await clickAct(page, 'to-title');
+    await page.setInputFiles('#import-file', f);
+    await clickAct(page, 'import-ok');
+    await page.waitForSelector('.life');
+    await clickAct(page, 'speed', 5);
+    await clickAct(page, 'play');
+    const t0 = Date.now();
+    const trace = [];
+    while (!(await page.locator('.sheet:has-text("自動進行を一時停止")').count()) && Date.now() - t0 < 15000) {
+      trace.push(`${await age(page)}:${await page.locator('.sheet').count()}:${await playLabel(page)}`);
+      if (!(await answerPending(page)) && (await playLabel(page)) === '▶ 再生') {
+        // 選択の結果シートの下に年のまとめが重なっている
+        await page.locator('.sheet [data-act="close-sheet"]').first().click();
+        await settle(page);
+      }
+      await page.waitForTimeout(200);
+    }
+    assert.ok(await page.locator('.sheet:has-text("自動進行を一時停止")').count(), '停止のお知らせが出る: ' + trace.slice(0, 30).join(' '));
+    assert.match(await page.locator('.sheet').innerText(), /亡くなった/);
+    if (shots) await page.screenshot({ path: path.join(shots, 'important-stop.png') });
+    await closeSheets(page);
+    assert.equal(await playLabel(page), '▶ 再生');
+  });
+
+  await step('v1.1 v1.0の保存データ（IndexedDB）を読み込み、版2で保存し直す', async () => {
+    const v1 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'v1.json'), 'utf8'));
+    await idbPut(page, v1);
+    await page.reload();
+    await page.waitForSelector('.title');
+    assert.match(await page.locator('.title .card').innerText(), new RegExp(v1.life.player.name));
+    await clickAct(page, 'continue');
+    await page.waitForSelector('.life');
+    assert.equal(await page.locator('.hud .name').innerText(), v1.life.player.name);
+    assert.equal(await age(page), v1.life.player.age);
+    assert.equal(await playLabel(page), '▶ 再生', '再開直後は勝手に進まない');
+    const raw0 = await idbGet(page);
+    assert.equal(raw0.version, 1, '読み込んだだけでは上書きしない');
+    await clickAct(page, 'next-year');
+    while (await answerPending(page));
+    await closeSheets(page);
+    const raw = await idbGet(page);
+    assert.equal(raw.life.schema, 2);
+    assert.equal(raw.life.policy, 'balance');
+    assert.equal(raw.life.player.stats.art, 50);
+    assert.equal(raw.life.player.age, v1.life.player.age + 1);
+    assert.deepEqual(raw.life.timeline.slice(0, v1.life.timeline.length), v1.life.timeline, '年表は消えない');
+    await noHorizontalScroll(page, 'v1データ');
   });
 
   await step('ページエラーがない', async () => {

@@ -24,6 +24,27 @@ export function checkWhen(state, when = {}) {
       case 'student': if (!!p.school !== val) return false; break;
       case 'notStudentUnder': if (p.school && p.age < val) return false; break;
       case 'employed': if (!!p.job !== val) return false; break;
+      case 'onLeave': if (!!p.job?.leave !== val) return false; break;
+      // 実際に働いている（休職中は除く）
+      case 'working': if ((!!p.job && !p.job.leave) !== val) return false; break;
+      case 'joblessAdult': {
+        const j = p.age >= 18 && p.age < 65 && !p.job && !p.school && !p.retired && !p.flags.ronin;
+        if (j !== val) return false;
+        break;
+      }
+      case 'minSavings': if (p.savings < val) return false; break;
+      case 'maxSavings': if (p.savings > val) return false; break;
+      case 'minStat': if (Object.entries(val).some(([k, v]) => (p.stats[k] ?? 0) < v)) return false; break;
+      case 'maxStat': if (Object.entries(val).some(([k, v]) => (p.stats[k] ?? 0) > v)) return false; break;
+      case 'policy': if ((state.policy || 'balance') !== val) return false; break;
+      case 'notPolicy': if ((state.policy || 'balance') === val) return false; break;
+      case 'livingParent': if ((livingParents(state).length > 0) !== val) return false; break;
+      // 前年以降に家族・パートナーを亡くした
+      case 'recentLoss': {
+        const loss = state.timeline.some((t) => (t.type === 'family_death' || t.type === 'bereavement') && t.age >= p.age - 1);
+        if (loss !== val) return false;
+        break;
+      }
       case 'retired': if (!!p.retired !== val) return false; break;
       case 'ill': if (!!p.ill !== val) return false; break;
       case 'minInt': if (p.stats.int < val) return false; break;

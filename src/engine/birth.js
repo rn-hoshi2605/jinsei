@@ -1,6 +1,5 @@
 // B01 出生国の抽選 / B02 出生環境と本人
-import regions from '../data/worldList.js';
-const aliases={'アメリカ合衆国':'アメリカ','大韓民国':'韓国','朝鮮民主主義人民共和国':'北朝鮮','南アフリカ':'南アフリカ共和国','セントクリストファー・ネイビス':'セントクリストファー・ネービス','セントビンセントおよびグレナディーン諸島':'セントビンセント・グレナディーン'};
+import { drawBirthplace } from './birthplace.js';
 import { COUNTRIES } from '../data/countries.js';
 import { REGIONS, PERSONALITIES, INVOLVEMENT, GENDERS, NAMES, NAME_POOL_BY_REGION } from '../data/world.js';
 import { JOBS, PARENT_ONLY_JOBS } from '../data/jobs.js';
@@ -181,8 +180,9 @@ export function generateBirth(rng, now = new Date()) {
   const father = state.family[0];
   const mother = state.family[1];
   const sibs = state.family.filter((f) => f.relation === 'sibling');
-  const places=regions[aliases[country.nameJa]||country.nameJa];
-  state.birthplace=places?.length?country.nameJa+'・'+rng.pick(places):country.nameJa;
+  const bp = drawBirthplace(country, reg.id, rng);
+  state.birthplace = bp.text;
+  state.birthplaceBasis = bp.basis;
   addTimeline(
     state,
     'birth',

@@ -33,16 +33,16 @@ export const EVENTS = [
   },
 
   // 仕事
-  { id: 'work_bonus', title: '臨時ボーナスが出た', text: '会社の業績がよく、臨時ボーナスが支給された。', when: { employed: true }, weight: 4, effects: { bonus: 0.08, happy: [2, 3] } },
+  { id: 'work_bonus', title: '臨時ボーナスが出た', text: '会社の業績がよく、臨時ボーナスが支給された。', when: { working: true }, weight: 4, effects: { bonus: 0.08, happy: [2, 3] } },
   {
-    id: 'promotion_offer', title: '昇進の打診があった', text: '上司から、次の役職に就かないかと声をかけられた。', when: { employed: true, minYearsInJob: 3, maxRank: 2 }, weight: 3,
+    id: 'promotion_offer', title: '昇進の打診があった', text: '上司から、次の役職に就かないかと声をかけられた。', when: { working: true, minYearsInJob: 3, maxRank: 2 }, weight: 3,
     choices: [
       { id: 'accept', label: '引き受ける', effects: { rankUp: 1, happy: [1, 3] }, text: '役職が上がり、年収も上がった。' },
       { id: 'decline', label: '今の立場を続ける', effects: { happy: [0, 1] }, text: '打診を断り、今の立場で働き続けることにした。' },
     ],
   },
   {
-    id: 'layoff', title: '退職を勧められた', text: '勤務先の業績が悪化し、希望退職者の募集が始まった。', when: { employed: true, minAge: 25 }, weight: 2,
+    id: 'layoff', title: '退職を勧められた', text: '勤務先の業績が悪化し、希望退職者の募集が始まった。', when: { working: true, minAge: 25 }, weight: 2,
     choices: [
       { id: 'leave', label: '退職に応じる', effects: { layoff: true, happy: [-3, -1] }, text: '退職金を受け取って退職した。', note: '年収の3割ほどの退職金を受け取り、無職になる' },
       { id: 'stay', label: '会社に残る', effects: { salaryMult: 0.9, happy: [-2, 0] }, text: '会社に残ったが、年収は1割下がった。' },

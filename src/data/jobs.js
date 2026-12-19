@@ -18,7 +18,10 @@ export const QUALIFICATIONS = {
 // req: minAge / maxAge / edu（最低学歴） / qual（必要資格） / alt: { years }（学歴の代わりに通算職歴年数で可） / minInt
 // stat: 内定確率に効く能力（int=知力, soc=対人能力）
 // field: 関連分野（同分野の職歴は内定確率に加点）
-import master from "./jobsList.js";
+import master from './jobsList.js';
+import {
+  JOB_CATEGORY_PROFILES, LEGACY_JOB_TITLES, LEGACY_STAT_OVERRIDES, SELF_EMPLOYED_KEYWORDS, FREELANCE_KEYWORDS,
+} from './jobCategories.js';
 const legacy = [
   { id: 'part_time', title: 'アルバイト（販売）', salary: 170, base: 88, stat: 'soc', field: 'retail', req: { minAge: 15 } },
   { id: 'factory', title: '工場スタッフ', salary: 290, base: 76, stat: 'health', field: 'factory', req: { minAge: 16 } },
@@ -41,24 +44,31 @@ const legacy = [
   { id: 'consultant', title: 'コンサルタント', salary: 700, base: 22, stat: 'int', field: 'business', req: { minAge: 22, edu: 'bachelor', alt: { years: 8 } } },
 ];
 
+const categories = new Map(Object.entries(master).flatMap(([k, items]) => items.map((t) => [t, k])));
+export const JOBS = legacy.map((j) => {
+  const title = LEGACY_JOB_TITLES[j.id];
+  const stat = LEGACY_STAT_OVERRIDES[j.id] || (j.stat === 'health' ? 'sport' : j.stat);
+  return { ...j, title, category: categories.get(title), stat };
+});
+const legacyTitles = new Set(Object.values(LEGACY_JOB_TITLES));
+for (const [title, category] of categories) {
+  if (legacyTitles.has(title)) continue;
+  const prof = JOB_CATEGORY_PROFILES[category];
+  if (!prof) throw new Error(`職業カテゴリの既定値がありません: ${category}`);
+  // 'v11_'+職業名 は v1.1 の保存データで使われるIDなので変えない
+  JOBS.push({ id: `v11_${title}`, title, category, field: category, stat: prof.stat, salary: prof.salary, base: prof.base, req: { ...prof.req } });
+}
+
+/** 雇用形態（職業と分けて表示する） */
+export function employment(job) {
+  if (!job) return '';
+  if (job.jobId === 'part_time') return 'アルバイト';
+  if (job.jobId === 'self_employed' || SELF_EMPLOYED_KEYWORDS.some((w) => job.title.includes(w))) return '自営業';
+  if (FREELANCE_KEYWORDS.some((w) => job.title.includes(w))) return 'フリーランス';
+  return job.contract || '正社員';
+}
+
 // 親の職業として使う追加定義（本人は応募できない）
-const names=['衣料品販売員','機械設計技術者','農作業員','家電販売員','宅配便配達員','訪問介護員','料理人','医療事務員','一般事務員','法人営業職','経理担当者','介護福祉士','看護師','グラフィックデザイナー','システムエンジニア','専門学校教員','地方公務員','医学研究者','SAPコンサルタント'];
-const categories=new Map(Object.entries(master).flatMap(([k,items])=>items.map(t=>[t,k])));
-export const JOBS=legacy.map((j,i)=>({...j,title:names[i],category:categories.get(names[i]),stat:j.id==='designer'?'art':j.stat==='health'?'sport':j.stat}));
-for(const [title,category] of categories){
-  if(names.includes(title))continue;
-  const stat=/芸術|工芸|美術|映像|美容/.test(category)?'art':/スポーツ|農業|林業|建築|畜産/.test(category)?'sport':/小売|福祉|営業|観光|飲食|宗教/.test(category)?'soc':'int';
-  const professional=/医療|研究|法律|教育|IT・/.test(category);
-  JOBS.push({id:'v11_'+title,title,category,field:category,stat,salary:professional?520:stat==='int'?440:340,base:professional?38:60,
-    req:professional?{minAge:22,edu:'bachelor'}:{minAge:18}});
-}
-export function employment(job){
- if(!job)return '';
- if(job.jobId==='part_time')return 'アルバイト';
- if(job.jobId==='self_employed'||/農家|作家|画家|漫画家/.test(job.title))return '自営業';
- if(/デザイナー|写真家|イラストレーター/.test(job.title))return 'フリーランス';
- return job.contract||'正社員';
-}
 export const PARENT_ONLY_JOBS = [
   { id: 'company_employee', title: '一般事務員', salary: 450 },
   { id: 'self_employed', title: '料理人', salary: 380 },
@@ -74,6 +84,10 @@ export const RANKS = [
   { label: '管理職', mult: 1.55 },
 ];
 
+// 試作版で使われたIDの読み替え（機械組立工は v1.0 の factory に統合した）
+const JOB_ID_ALIASES = { v11_機械組立工: 'factory' };
+
 export function jobById(id) {
+  id = JOB_ID_ALIASES[id] || id;
   return JOBS.find((j) => j.id === id) || PARENT_ONLY_JOBS.find((j) => j.id === id) || null;
 }

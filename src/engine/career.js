@@ -1,3 +1,4 @@
+import { CONTRACT_RATE } from '../data/jobCategories.js';
 // G04 就職・転職、昇進
 import { JOBS, RANKS, EDU_LEVELS, QUALIFICATIONS, jobById } from '../data/jobs.js';
 import { SCHOOLS } from '../data/education.js';
@@ -71,7 +72,7 @@ export function generateListings(state, rng) {
   }
   return {
     age: p.age,
-    items: picked.map((j) => ({ id: nextId(state, 'job'), jobId: j.id, contract:rng.chance(.2)?'契約社員':'正社員', title: j.title, salary: offerSalary(state, j, rng), applied: false })),
+    items: picked.map((j) => ({ id: nextId(state, 'job'), jobId: j.id, contract: rng.chance(CONTRACT_RATE) ? '契約社員' : '正社員', title: j.title, salary: offerSalary(state, j, rng), applied: false })),
   };
 }
 

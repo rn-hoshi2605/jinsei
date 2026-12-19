@@ -11,7 +11,7 @@ const seedParam = new URLSearchParams(location.search).get('seed');
 const rng = createRng(seedParam !== null && seedParam !== '' ? Number(seedParam) : undefined);
 
 const ui = {
-  running:false, speed:1, expanded:false,
+  running: false, speed: 1, expanded: false, showDaily: false, notice: null,
   screen: 'title',
   tab: 'actions',
   current: null,
@@ -113,6 +113,17 @@ async function mutate(fn, after) {
   render();
 }
 
+function importantYear(state) {
+  return state.phase === 'ended' || !!state.lastYearSummary?.important?.length;
+}
+
+/** 年末のまとめ。自動進行中は、死亡など大切な出来事があった年だけ表示して停止する */
+function showSummary(next) {
+  if (ui.running && !importantYear(next)) return;
+  if (importantYear(next)) ui.running = false;
+  ui.sheets.push({ type: 'summary' });
+}
+
 function yearFinished(before, next) {
   return next.phase === 'ended' || next.player.age > before.player.age;
 }
@@ -184,6 +195,7 @@ const handlers = {
   status(id){mutate(s=>G.setStatus(s,s.rev,id))},
   policy(id){mutate(s=>G.setPolicy(s,s.rev,id))},
   expand(){ui.expanded=true;render()},
+  'toggle-daily'() { ui.showDaily = !ui.showDaily; render(); },
   'new-life'() {
     ui.draft = generateBirth(rng);
     setScreen('birth');
@@ -276,25 +288,26 @@ const handlers = {
     doAction('job_search', { listingId });
   },
   resolve(optionId) {
-    ui.expanded=false;
+    ui.expanded = false;
     mutate(
       (s) => G.resolvePending(s, s.rev, s.pending.id, optionId, rng),
       (before, next) => {
-        if(ui.running&&next.phase!=='ended'){
-          ui.notice=next.lastResult?.text;
+        const done = yearFinished(before, next);
+        if (ui.running && next.phase !== 'ended' && !(done && importantYear(next))) {
+          ui.notice = next.lastResult?.text;
           return;
         }
         ui.sheets.push({ type: 'result' });
-        if ((!ui.running||next.phase==='ended')&&yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+        if (done) showSummary(next);
       },
     );
   },
   'next-year'() {
-    ui.notice=null;
+    ui.notice = null;
     mutate(
-      (s) => G.advanceYear(s, s.rev, rng,{routine:true}),
+      (s) => G.advanceYear(s, s.rev, rng, { routine: true }),
       (before, next) => {
-        if ((!ui.running||next.phase==='ended')&&yearFinished(before, next)) ui.sheets.push({ type: 'summary' });
+        if (yearFinished(before, next)) showSummary(next);
         ui.tab = 'actions';
       },
     );
@@ -330,11 +343,13 @@ function doAction(id, params) {
 app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled || ui.busy) return;
-  if(el.dataset.act==='action'&&['gym','checkup','leave'].includes(el.dataset.arg)){
-    const a=G.getActions(ui.current).find(x=>x.id===el.dataset.arg);
-    if(!a?.enabled)return;
-    dialog(a.label,[a.desc,a.cost?'費用 '+a.cost+'万円':'今年の給与は0円になります。'],{okAct:'confirm-care',okLabel:'実行する',actionId:a.id});
-    return;
+  if (el.dataset.act === 'action') {
+    const a = G.getActions(ui.current).find((x) => x.id === el.dataset.arg);
+    if (a?.enabled && a.confirm) {
+      const line = typeof a.confirm === 'string' ? a.confirm : `費用 ${a.cost}万円`;
+      dialog(a.label, [a.desc, line], { okAct: 'confirm-care', okLabel: '実行する', actionId: a.id });
+      return;
+    }
   }
   const fn = handlers[el.dataset.act];
   if (fn) fn(el.dataset.arg);
@@ -366,7 +381,11 @@ app.addEventListener('change', async (ev) => {
 
 // 終了時（画面を離れるとき）にも保存する
 document.addEventListener('visibilitychange', () => {
-  if(document.hidden){ui.running=false;clearTimeout(timer)}else render();
+  if (document.hidden) {
+    ui.running = false;
+    clearTimeout(timer);
+    if (ui.current && !ui.busy) store.writeState(ui.current).then((at) => { ui.savedAt = at; }).catch(() => {});
+  } else render();
 });
 
 async function boot() {

@@ -1,7 +1,8 @@
 // ゲーム進行のAPI。UIはこのモジュールの関数だけで状態を変更する。
 // すべての変更関数は (state, rev, ...) を受け取り、新しい state を返す（元の state は変更しない）。
 // rev が現在の state.rev と一致しないときは拒否する（連打・二重送信で結果や費用を重複させない）。
-import {routine,chooseScene,respond} from './routine.js';
+import { routine, chooseScene, respond } from './routine.js';
+import { SCENE_CHANCE } from '../data/routineRules.js';
 import { ACTIONS, actionById } from '../data/actions.js';
 import { SCHOOLS } from '../data/education.js';
 import { jobById, RANKS } from '../data/jobs.js';
@@ -71,8 +72,7 @@ export function getActions(state) {
   const out = [];
   for (const def of ACTIONS) {
     if (!checkWhen(state, def.when)) continue;
-    if(p.job?.leave?['work_hard','promotion','leave'].includes(def.id):def.id==='resume')continue;
-    const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, cost: def.cost ? scaleCost(state, def.cost) : 0, enabled: true, reason: null };
+    const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, confirm: def.confirm || null, cost: def.cost ? scaleCost(state, def.cost) : 0, enabled: true, reason: null };
     if (def.kind === 'jobSearch') {
       item.canApply = state.year.actionsLeft > 0;
       if (!item.canApply) item.note = '行動回数が残っていないため、応募は来年から';
@@ -401,11 +401,12 @@ export function advanceYear(state, rev, rng, opts = {}) {
   if(opts.routine)routine(s,rng);
   s.phase = 'yearEnd';
   s.yearNotes = [];
+  s.yearImportant = [];
   s.yearEventIds = [];
   s.endQueue = [];
   if (s.player.school || s.player.age === 5 || s.player.flags.ronin) s.endQueue.push({ type: 'school' });
   if (!opts.forceNoEvent) {
-    const scene=opts.routine&&rng.chance(.29)?chooseScene(s,rng):null;
+    const scene=opts.routine&&rng.chance(SCENE_CHANCE)?chooseScene(s,rng):null;
     if(scene)s.endQueue.push({type:'scene',scene});
     const ev = !scene&&pickRandomEvent(s, rng);
     if (ev) s.endQueue.push({ type: 'event', id: ev.id });
@@ -430,6 +431,11 @@ function makePending(s, data) {
   s.pending = { id: nextId(s, 'pd'), ...data };
 }
 
+// アルバイトは在学と両立できるので、卒業時の進路選択を止めない
+function fullTimeJob(p) {
+  return !!p.job && p.job.jobId !== 'part_time';
+}
+
 function handleSchool(s) {
   const p = s.player;
   if (!p.school && p.age === 5) {
@@ -446,9 +452,9 @@ function handleSchool(s) {
     if (g.id === 'elementary') {
       enrollSchool(s, 'middle');
       s.yearNotes.push('来年から中学校に通う。');
-    } else if (g.id === 'middle' && !p.job) {
+    } else if (g.id === 'middle' && !fullTimeJob(p)) {
       makePending(s, { source: 'mandatory', type: 'exam_high', title: '中学卒業後の進路', text: '中学校を卒業する。次の進路を選ぶ。', options: highSchoolOptions(s, []), ctx: { tried: [] } });
-    } else if ((g.id === 'high' || g.id === 'high_easy') && !p.job) {
+    } else if ((g.id === 'high' || g.id === 'high_easy') && !fullTimeJob(p)) {
       makePending(s, { source: 'mandatory', type: 'after_high', title: '高校卒業後の進路', text: '高校を卒業する。次の進路を選ぶ。', options: afterHighOptions(s, []), ctx: { tried: [] } });
     }
     return;
@@ -510,7 +516,7 @@ function settle(s, rng, opts) {
   updatePeople(s, rng, opts);
 
   const q = deathProbability(p.age, p.stats.health, p.ill);
-  const summary = { age: p.age, notes: s.yearNotes, ledger };
+  const summary = { age: p.age, notes: s.yearNotes, ledger, important: s.yearImportant || [] };
   if (!opts.forceSurvive && rng.next() < q) {
     const cause = deathCause(p.age, p.ill, rng);
     s.phase = 'ended';
@@ -529,6 +535,7 @@ function settle(s, rng, opts) {
   s.yearEventIds = [];
   s.lastYearSummary = summary;
   s.yearNotes = [];
+  s.yearImportant = [];
   s.year = newYear(s);
   s.phase = 'actions';
 }
@@ -546,6 +553,7 @@ function updateFamily(s, rng, opts) {
       f.deathAge = f.age;
       addTimeline(s, 'family_death', `${f.label}（${f.name}）が${f.age}歳で亡くなった。`);
       s.yearNotes.push(`${f.label}が亡くなった。`);
+      (s.yearImportant ||= []).push(`${f.label}が亡くなった。`);
       p.stats.happy = clampStat(p.stats.happy - 8);
       continue;
     }
@@ -589,6 +597,7 @@ function updatePeople(s, rng, opts) {
       s.partnerId = null;
       addTimeline(s, 'bereavement', `${x.name}が${x.age}歳で亡くなった。`, { personId: x.id });
       s.yearNotes.push(`${x.name}が亡くなった。`);
+      (s.yearImportant ||= []).push(`${x.name}が亡くなった。`);
       s.player.stats.happy = clampStat(s.player.stats.happy - 12);
     }
   }

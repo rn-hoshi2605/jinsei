@@ -21,15 +21,19 @@ const btn = (act, text, { arg = '', cls = '', disabled = false, extra = '' } = {
 
 const level=n=>n===1?'日本と同程度':n<1?'日本より低め':'日本より高め';
 const gap=(a,b)=>a===b?'同い年':Math.abs(a-b)+'歳'+(a>b?'上':'下');
-function controls(s,ctx){
- const d=s.routine;
- return `<section class="flow">
- <div class="flow-row">${btn('play',ctx.running?'Ⅱ 一時停止':'▶ 再生',{cls:'primary'})}
- ${[1,2,5].map(n=>btn('speed',n+'倍',{arg:n,cls:ctx.speed===n?'selected':''})).join('')}</div>
- ${s.player.age<4?'<div class="small">すくすく成長中。4歳から生活方針を選べます。</div>':
- `<div class="flow-row plans">${Object.entries(policies).map(([id,name])=>btn('policy',name,{arg:id,cls:s.policy===id?'selected':''})).join('')}</div>`}
- <div class="today" aria-live="polite">${esc(ctx.notice||(d?d.age+'歳　'+d.message:'日常は自動で進みます。大切な選択の前に一時停止します。'))}</div>
- </section>`;
+const toggle = (act, text, on, arg) =>
+  btn(act, `${on ? '✓ ' : ''}${text}`, { arg, cls: on ? 'selected' : '', extra: `aria-pressed="${on}"` });
+
+function controls(s, ctx) {
+  const d = s.routine;
+  const today = ctx.notice || (d ? `${d.age}歳　${d.message}` : '日常は自動で進みます。大切な選択の前に一時停止します。');
+  return `<section class="flow" aria-label="自動進行">
+  <div class="flow-row" role="group" aria-label="再生と速度">${btn('play', ctx.running ? 'Ⅱ 一時停止' : '▶ 再生', { cls: 'primary', extra: `aria-pressed="${!!ctx.running}"` })}
+  ${[1, 2, 5].map((n) => toggle('speed', `${n}倍`, ctx.speed === n, n)).join('')}</div>
+  ${s.player.age < 4 ? '<div class="small">すくすく成長中。4歳から生活方針を選べます。</div>'
+    : `<div class="flow-row plans" role="group" aria-label="生活方針">${Object.entries(policies).map(([id, name]) => toggle('policy', name, s.policy === id, id)).join('')}</div>`}
+  <div class="today" aria-live="polite">${esc(today)}</div>
+  </section>`;
 }
 function fmtDate(iso) {
   if (!iso) return '';
@@ -125,7 +129,7 @@ export function lifeView(s, tab, ctx) {
   let body = '';
   if (tab === 'people') body = peopleTab(s);
   else if (tab === 'money') body = moneyTab(s);
-  else if (tab === 'timeline') body = timelineList(s.timeline);
+  else if (tab === 'timeline') body = timelineTab(s, ctx);
   else body = actionsTab(s);
   const left = s.year.actionsLeft;
   return `<section class="screen life">
@@ -220,6 +224,14 @@ function moneyTab(s) {
   ${hist.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>収入</th><th>税</th><th>生活費</th><th>臨時</th><th>年末</th></tr>${hist.map((h) => `<tr><td>${h.age}</td><td>${h.income}</td><td>${h.tax}</td><td>${h.living}</td><td>${h.extras.reduce((a, e) => a + e.amount, 0)}</td><td>${h.end}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円</p>` : '<p class="muted">まだ記録がない。</p>'}`;
 }
 
+const DAILY_TYPES = new Set(['routine']);
+
+function timelineTab(s, ctx) {
+  const daily = s.timeline.filter((t) => DAILY_TYPES.has(t.type)).length;
+  const list = ctx.showDaily ? s.timeline : s.timeline.filter((t) => !DAILY_TYPES.has(t.type));
+  return `${daily ? `<div class="flow-row">${toggle('toggle-daily', `日々の過ごし方も表示（${daily}件）`, !!ctx.showDaily)}</div>` : ''}${timelineList(list)}`;
+}
+
 export function timelineList(tl) {
   return `<ol class="timeline">${tl.map((t) => `<li><span class="tl-age">${t.age}歳</span><span>${esc(t.text)}</span></li>`).join('')}</ol>`;
 }
@@ -286,6 +298,7 @@ function summarySheet(s) {
   const extra = l.extras.reduce((a, e) => a + e.amount, 0);
   const ended = s.phase === 'ended';
   return `<h3>${sum.age}歳の1年が終わった</h3>
+    ${sum.important?.length && !ended ? '<p class="card warn small" role="status">大切な出来事があったため、自動進行を一時停止しました。</p>' : ''}
     ${sum.notes.length ? `<ul class="changes">${sum.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '<p class="muted">大きな出来事はなかった。</p>'}
     <h4>家計の精算</h4>
     <table class="ledger small">
@@ -390,7 +403,7 @@ export function reviewView(s) {
     <p class="small muted">応募 ${sum.applications}回・不採用 ${sum.rejections}回</p>
     <h3>家族</h3><ul class="plain">${fam}</ul>
     <h3>出会い</h3><p>知り合った人 ${sum.metCount}人</p>${rel ? `<ul class="plain">${rel}</ul>` : ''}
-    <h3>人生の年表</h3>${timelineList(s.timeline)}
+    <h3>人生の年表</h3>${timelineList(s.timeline.filter((t) => !DAILY_TYPES.has(t.type)))}
     <h3>次の人生へ</h3>
     <p class="small">どの選択があとの人生に効いた？　次はどんな生き方を試してみる？</p>
     <div class="stack">${btn('export', 'データを書き出す')}${btn('new-life', '新しい人生を始める', { cls: 'primary' })}${btn('to-title', 'タイトルへ', { cls: 'ghost' })}</div>
@@ -417,6 +430,12 @@ export function settingsView(ctx) {
       <p>${m.countryCount}の国・地域を収録。最初に日本50％・海外50％で抽選し、海外は日本を除く出生数に比例して抽選する。</p>
       <p>除外：${m.excluded.map((x) => `${esc(x.nameEn)}（${esc(x.reason)}）`).join('、') || 'なし'}</p>
       <p>${esc(m.coefNote)}</p>
+    </div>
+    <h3>出生地のデータ</h3>
+    <div class="card small">
+      <p>日本は都道府県・市区町村、海外は国内の地域（州・県など）を表示する。地名は表示用で、ゲームの数値には影響しない。</p>
+      <p><strong>市区町村別の出生数による重み付けは未対応。</strong>統計データを取得できていないため、出生環境（都市部・郊外・地方都市・農村）に合う種類の市区町村から等確率で選んでいる（都市部＝政令指定都市の区・東京23区、郊外・地方都市＝市、農村＝町村）。架空の出生数は使っていない。</p>
+      <p>海外の地域も等確率。地域の一覧がない国・地域は国名だけを表示する。</p>
     </div>
     <h3>このゲームについて</h3>
     <div class="card small"><p>職業・金額・確率はゲーム用の架空値。西暦や実在の出来事は扱わない。年収・結婚・学歴を勝敗や点数にしない。</p><p>版：v1.1（保存形式 版2）</p></div>

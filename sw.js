@@ -1,24 +1,28 @@
 // オフライン対応。初回読込で全ファイルをキャッシュし、以後は通信がなくても起動できる。
 // PRECACHE と VERSION は tools/build_sw.mjs が生成する。
-const VERSION = 'd96dbc6efde5';
+const VERSION = '47f2d6f16551';
 const PRECACHE = [
   "./",
   "index.html",
   "styles.css",
   "manifest.webmanifest",
   "src/data/actions.js",
+  "src/data/birthplaceRules.js",
   "src/data/countries.js",
   "src/data/education.js",
   "src/data/events.js",
   "src/data/eventsList.js",
+  "src/data/jobCategories.js",
   "src/data/jobs.js",
   "src/data/jobsList.js",
   "src/data/jpList.js",
   "src/data/kidsList.js",
+  "src/data/routineRules.js",
   "src/data/world.js",
   "src/data/worldList.js",
   "src/engine/autobio.js",
   "src/engine/birth.js",
+  "src/engine/birthplace.js",
   "src/engine/career.js",
   "src/engine/conditions.js",
   "src/engine/effects.js",
@@ -42,7 +46,7 @@ const PRECACHE = [
 const CACHE = `jinsei-${VERSION}`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
