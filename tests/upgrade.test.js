@@ -26,16 +26,20 @@ test('分類と件数',()=>{
  assert.equal(scenes.length,59);assert.ok(scenes.every(e=>e.choices.length===10));
  assert.equal(Object.values(japan).flat().length,1912);assert.equal(Object.values(world).flat().length,3793);
 });
+// UAT3 020 で変更：ジムは趣味「筋トレ（ジム）」（hobby の gym）に統合。効果は健康が中心（運動能力は0〜1）
 test('健康・能力を分離、1回だけ決済',()=>{
- for(const id of ['gym','checkup','sports','drawing']){
+ for(const id of ['hobby','checkup','sports','drawing']){
  const base=adultState({savings:150});base.year.actionsLeft=1;
- const params=id==='gym'?{contractId:'gym'}:{};
+ const params=id==='hobby'?{contractId:'gym'}:{};
  const result=act(base,id,params,createRng(3)),stats=result.player.stats;
- // ジムは年間契約（健康＋スポーツ）。それ以外は1つの能力だけが伸びる
- const keys=id==='gym'?['health','sport']:[id==='sports'?'sport':id==='drawing'?'art':'health'];
- for(const k of ['health','sport','art'])assert.ok(keys.includes(k)?stats[k]>base.player.stats[k]:stats[k]===base.player.stats[k],id+k);
+ const keys=id==='hobby'?['health']:[id==='sports'?'sport':id==='drawing'?'art':'health'];
+ for(const k of ['health','sport','art']){
+  if(id==='hobby'&&k==='sport')assert.ok(stats.sport>=base.player.stats.sport);
+  else assert.ok(keys.includes(k)?stats[k]>base.player.stats[k]:stats[k]===base.player.stats[k],id+k);
+ }
  const a=G.getActions(base).find(a=>a.id===id);
- assert.equal(result.player.savings,150-(a.minCost??a.cost));
+ const fee=id==='hobby'?a.options.find(o=>o.id==='gym').cost:a.cost;
+ assert.equal(result.player.savings,150-fee);
  assert.throws(()=>act(result,id,params,createRng(5)));
  }
 });

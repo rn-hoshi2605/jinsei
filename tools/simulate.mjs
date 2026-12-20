@@ -1,40 +1,86 @@
-// 1,000人生のバランス確認シミュレーション（UAT2）。
-// 使い方: node tools/simulate.mjs [人数=1000] [開始シード=1] [--json 出力先]
+// 1,000人生のバランス確認シミュレーション（UAT2 で作成、UAT3 で行動パターン別に拡張）。
+// 使い方: node tools/simulate.mjs [人数=1000] [開始シード=1] [--pattern all|balance|study|romance|social|auto]
+//                                [--csv 出力先.csv] [--json 出力先.json]
 //
-// 方針（自動進行で遊ぶプレイヤーを模す）
-// - 出生は通常どおり抽選（generateBirth、国・地域・家庭もランダム）。生活方針は人生ごとに5種から無作為に選ぶ。
+// 共通の方針（自動進行で遊ぶプレイヤーを模す。改修前後で同じ行動モデル・同じシードを使う）
+// - 出生は通常どおり抽選（generateBirth。国・地域・家庭もランダム）。シードは 開始シード〜開始シード+人数-1。
+//   5つのパターンは同じシードの人生を、それぞれの行動方針で遊ぶ。
 // - 毎年、任意行動が残っていれば 60％ の確率で、選べる行動から重みつきの無作為で1つ行う（求人は応募まで行う）。
-//   重み：ふつうの行動 1。関係を終わらせる・仕事を辞める・休職・引退（65歳未満）・ブランド品・高級レストランは 0.05
-//   （一様な無作為だと別れ・離職ばかり起き、実際の遊び方とかけ離れるため）。
-//   18〜64歳で仕事も学校もないときは「求人を見る」を重み 6 にする（仕事を探す普通のプレイヤーを想定）。
 //   残りの 40％ は何もせず、自動進行と同じく advanceYear(routine: true) で年を進める。
-// - 必須の選択（受験・進路・告白・出会いなど）は、選べる選択肢から無作為に選ぶ。通知は確認して閉じる。
-//   ただし中学卒業時の「進学せずに働く」だけは重み 0.1（ほとんどの人が高校に進む前提。一様だと3人に1人が働く）。
+//   重み：ふつうの行動 1。関係を終わらせる・仕事を辞める・休職・引退（65歳未満）・ブランド品・高級レストランは 0.05。
+//   18〜64歳で仕事も学校もないときは「求人を見る」を重み 6。ここまでは UAT2 と同じ。
+//   パターンごとの重みを掛ける（下の PATTERNS）。選択肢のある行動（契約・旅行・資格など）は選べるものから無作為。
+// - 必須の選択（受験・進路・告白・出会い・学費の負担など）は、選べる選択肢から無作為（パターンの重みを掛ける）。
+//   中学卒業時の「進学せずに働く」は重み 0.1（UAT2 と同じ）。通知・結果は確認して閉じる。
 // - 乱数のイベント・死亡は本番と同じ（強制オプションなし）。
 import { createRng } from '../src/engine/rng.js';
 import { generateBirth } from '../src/engine/birth.js';
 import * as G from '../src/engine/game.js';
-import { SCHOOL_LIFE } from '../src/data/schoolLife.js';
-import { KID_ACTIVITIES } from '../src/engine/childhood.js';
-import { ENCOUNTERS } from '../src/data/relationships.js';
+import { SCHOOLS } from '../src/data/education.js';
 import { TIMELINE_GROUPS } from '../src/data/timelineTypes.js';
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
-const jsonAt = args.indexOf('--json');
-const jsonOut = jsonAt >= 0 ? args.splice(jsonAt, 2)[1] : null;
+const opt = (name, def) => {
+  const i = args.indexOf(name);
+  if (i < 0) return def;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+};
+const patternArg = opt('--pattern', 'all');
+const csvOut = opt('--csv', null);
+const jsonOut = opt('--json', null);
 const N = Number(args[0] || 1000);
 const SEED0 = Number(args[1] || 1);
-const POLICIES = ['balance', 'int', 'soc', 'art', 'sport'];
-const REQUIRED = new Set(['exam_high', 'after_high', 'after_grad', 'exam_retry', 'job_offer', 'school']);
 
-function playLife(seed) {
+const REQUIRED = new Set(['exam_high', 'after_high', 'after_grad', 'exam_retry', 'job_offer', 'school', 'univ_exam', 'tuition_plan']);
+const ROMANCE_IDS = new Set(['meet_people', 'spend_time', 'confess', 'propose']);
+const STUDY_IDS = new Set(['study', 'self_study', 'exam_prep', 'career_talk', 'work_hard', 'qual_school', 'bookkeeping_exam']);
+const STUDY_KINDS = new Set(['qualExam', 'qual', 'enroll', 'promotion']);
+const SOCIAL_IDS = new Set(['hang_out', 'volunteer', 'hobby']);
+const SOCIAL_KINDS = new Set(['contract', 'travel']);
+const ACCEPT_IDS = new Set(['accept', 'go', 'invite', 'contact', 'yes']);
+
+const category = (a) => {
+  if (ROMANCE_IDS.has(a.id)) return 'romance';
+  if (STUDY_IDS.has(a.id) || STUDY_KINDS.has(a.kind)) return 'study';
+  if (SOCIAL_IDS.has(a.id) || SOCIAL_KINDS.has(a.kind)) return 'social';
+  return 'other';
+};
+const isSchoolOption = (o) => !!SCHOOLS[o.id] || /^univ/.test(o.id);
+
+/** 行動パターン。act: 行動カテゴリの重み / pick: 必須選択の選択肢の重み / acts: 任意行動をするか */
+export const PATTERNS = {
+  balance: { label: '① バランス重視', policy: 'balance', acts: true, act: {}, pick: () => 1 },
+  study: { label: '② 学習・仕事重視', policy: 'int', acts: true, act: { study: 4, romance: 0.3 }, pick: (pd, o) => (isSchoolOption(o) ? 3 : 1) },
+  romance: { label: '③ 恋愛重視', policy: 'soc', acts: true, act: { romance: 4 }, pick: (pd, o) => (ACCEPT_IDS.has(o.id) ? 4 : 1) },
+  social: { label: '④ 交流・趣味重視', policy: 'soc', acts: true, act: { social: 4 }, pick: () => 1 },
+  auto: { label: '⑤ 完全おまかせ', policy: 'balance', acts: false, act: {}, pick: () => 1 },
+};
+
+function playLife(seed, pat) {
   const rng = createRng(seed);
   let s = generateBirth(rng);
-  s = G.setPolicy(s, s.rev, POLICIES[seed % POLICIES.length]);
-  const st = { prompts: 0, required: 0, optional: 0, kinds: {}, kidOffered: new Set(), kidChosen: new Set(), notices: 0 };
+  s = G.setPolicy(s, s.rev, pat.policy);
+  const st = { prompts: 0, required: 0, optional: 0, kinds: {}, notices: 0, hobbyYears: 0, hobbyCount: 0, hobbyCost: 0, maxLoan: 0 };
+  let lastAge = s.player.age;
   let guard = 0;
-  while (s.phase !== 'ended' && guard++ < 5000) {
+  const yearEnd = () => {
+    // 年が進んだら、その年の趣味の保有数と年間費用を記録する（18歳以上）
+    const p = s.player;
+    if (p.age !== lastAge) {
+      const h = s.ledgerHistory.at(-1);
+      if (h && h.age >= 18) {
+        st.hobbyYears++;
+        st.hobbyCount += (p.contracts || []).length;
+        st.hobbyCost -= h.extras.filter((e) => e.type === 'contract').reduce((a, e) => a + e.amount, 0);
+      }
+      st.maxLoan = Math.max(st.maxLoan, p.loan?.balance || 0);
+      lastAge = p.age;
+    }
+  };
+  while (s.phase !== 'ended' && guard++ < 6000) {
     while (s.notices?.length) { st.notices++; s = G.acknowledgeNotice(s, s.rev, s.notices[0].id); }
     if (s.lastResult?.show && !s.lastResult.seen) s = G.acknowledgeResult(s, s.rev, s.lastResult.id);
     if (s.pending) {
@@ -44,31 +90,32 @@ function playLife(seed) {
       st.kinds[key] = (st.kinds[key] || 0) + 1;
       if (REQUIRED.has(pd.type)) st.required++; else st.optional++;
       const opts = pd.options.filter((o) => !o.disabled);
-      const pick = rng.weighted(opts, (o) => (pd.type === 'exam_high' && o.id === 'work' ? 0.1 : 1));
+      const pick = rng.weighted(opts, (o) => (pd.type === 'exam_high' && o.id === 'work' ? 0.1 : pat.pick(pd, o)));
       s = G.resolvePending(s, s.rev, pd.id, pick.id, rng);
+      yearEnd();
       continue;
     }
     const acts = G.getActions(s);
-    for (const a of acts) if (a.kind === 'kid') st.kidOffered.add(a.id);
     const en = acts.filter((a) => a.enabled);
-    if (s.phase === 'actions' && s.year.actionsLeft > 0 && en.length && rng.chance(0.6)) {
+    if (pat.acts && s.phase === 'actions' && s.year.actionsLeft > 0 && en.length && rng.chance(0.6)) {
       const p = s.player;
       const idle = p.age >= 18 && p.age < 65 && !p.job && !p.school && !p.retired;
       const rare = new Set(['breakup', 'quit_job', 'leave', 'brand', 'fine_dining', ...(p.age < 65 ? ['retire'] : [])]);
-      const a = rng.weighted(en, (x) => (rare.has(x.id) ? 0.05 : idle && x.kind === 'jobSearch' ? 6 : 1));
+      const a = rng.weighted(en, (x) => (rare.has(x.id) ? 0.05 : idle && x.kind === 'jobSearch' ? 6 : 1) * (pat.act[category(x)] ?? 1));
       try {
-        if (a.kind === 'kid') st.kidChosen.add(a.id);
         if (a.kind === 'jobSearch') {
           s = G.viewJobs(s, s.rev, rng);
           const ls = G.jobListings(s).filter((l) => l.eligible && !l.applied);
           if (ls.length && a.canApply) s = G.performAction(s, s.rev, 'job_search', { listingId: rng.pick(ls).id }, rng);
           else s = G.advanceYear(s, s.rev, rng, { routine: true });
+          yearEnd();
           continue;
         }
-        if (['spend_time', 'confess', 'enroll'].includes(a.id)) {
+        if (a.targets || ['spend_time', 'confess', 'enroll'].includes(a.id)) {
           const t = G.actionTargets(s, a.id).filter((x) => !x.disabled);
-          if (t.length) { const tg = rng.pick(t); s = G.performAction(s, s.rev, a.id, { personId: tg.id, courseId: tg.id }, rng); }
+          if (t.length) { const tg = rng.pick(t); s = G.performAction(s, s.rev, a.id, { personId: tg.id, courseId: tg.id, targetId: tg.id }, rng); }
           else s = G.advanceYear(s, s.rev, rng, { routine: true });
+          yearEnd();
           continue;
         }
         if (a.options) {
@@ -80,103 +127,130 @@ function playLife(seed) {
       } catch (e) {
         if (e.code === 'stale') throw e;
         s = G.advanceYear(s, s.rev, rng, { routine: true });
+        yearEnd();
       }
       continue;
     }
     s = G.advanceYear(s, s.rev, rng, { routine: true });
+    yearEnd();
   }
   return { s, st };
 }
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const avg = (xs) => (xs.length ? sum(xs) / xs.length : 0);
-const pct = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}％（${a}/${b}）` : '—');
-const f1 = (v) => v.toFixed(1);
+const ratio = (a, b) => (b ? a / b : null);
+const isUniv = (id) => id === 'university' || SCHOOLS[id]?.kind === 'university';
+const TERTIARY = (id) => isUniv(id) || ['nursing', 'vocational', 'care_course'].includes(id);
 
-const lives = [];
-const kidOffered = new Set();
-const kidChosen = new Set();
-const kinds = {};
+/** 指標を計算する。値は数値（割合は0〜1）、母数は文章 */
+function metrics(lives) {
+  const reached = (age) => lives.filter(({ s }) => s.death.age >= age);
+  const tl = (s, type, pred = () => true) => s.timeline.filter((t) => t.type === type && pred(t));
+  const entered = (s, pred) => tl(s, 'school_enter', (t) => pred(t.schoolId)).length > 0;
+  const gradU = (s) => tl(s, 'school_grad', (t) => isUniv(t.schoolId)).length > 0;
+  const r16 = reached(16), r19 = reached(19), r23 = reached(23), r18 = reached(18), r22 = reached(22), r50 = reached(50);
+  const dated = (s) => s.people.some((x) => x.sinceAge !== null && x.sinceAge !== undefined);
+  const marriedAges = (s) => s.people.filter((x) => x.marriedAge !== null && x.marriedAge !== undefined).map((x) => x.marriedAge);
+  const marriages = sum(lives.map(({ s }) => marriedAges(s).length));
+  const divorces = sum(lives.map(({ s }) => tl(s, 'divorce').length));
+  const firstMarriage = lives.map(({ s }) => marriedAges(s)).filter((a) => a.length).map((a) => Math.min(...a));
+  const incomes = lives.flatMap(({ s }) => s.ledgerHistory.filter((h) => h.age >= 22 && h.age <= 64 && h.income > 0).map((h) => h.income));
+  const univEntrants = r19.filter(({ s }) => entered(s, isUniv));
+  const tertiary = lives.filter(({ s }) => entered(s, TERTIARY));
+  const borrowers = lives.filter(({ s }) => (s.player.loan?.borrowed || 0) > 0);
+  const loanDebt = (s) => s.player.loan?.balance || 0;
+  const net = (s) => s.player.savings - loanDebt(s);
+  const hy = sum(lives.map(({ st }) => st.hobbyYears));
+  const out = [
+    ['lifespan', '平均寿命（歳）', avg(lives.map(({ s }) => s.death.age)), '全人生'],
+    ['high', '高校進学率', ratio(r16.filter(({ s }) => entered(s, (id) => ['high', 'high_easy'].includes(id))).length, r16.length), '16歳まで生きた人生'],
+    ['univ', '大学進学率', ratio(univEntrants.length, r19.length), '19歳まで生きた人生（成人後の入学も含む）'],
+  ];
+  // 大学区分別の進学割合（大学に入学した人生のうち、最初に入った大学の区分）
+  const tiers = {};
+  for (const { s } of univEntrants) {
+    const first = tl(s, 'school_enter', (t) => isUniv(t.schoolId))[0];
+    tiers[first.schoolId] = (tiers[first.schoolId] || 0) + 1;
+  }
+  for (const [id, n] of Object.entries(tiers).sort((a, b) => b[1] - a[1])) {
+    out.push([`tier_${id}`, `大学区分：${SCHOOLS[id]?.label || id}`, ratio(n, univEntrants.length), '大学に入学した人生']);
+  }
+  out.push(
+    ['univ_grad', '大学卒業率', ratio(r23.filter(({ s }) => gradU(s)).length, r23.length), '23歳まで生きた人生'],
+    ['univ_grad_of_entrants', '大学卒業率（入学者中）', ratio(r23.filter(({ s }) => gradU(s)).length, r23.filter(({ s }) => entered(s, isUniv)).length), '23歳まで生き、大学に入学した人生'],
+    ['loan_rate', '奨学金利用率', ratio(borrowers.length, tertiary.length), '大学・専門学校・看護学校・介護福祉の課程に入学した人生'],
+    ['loan_max', '平均奨学金残高（最大時・万円）', avg(borrowers.map(({ st }) => st.maxLoan)), '奨学金を借りた人生'],
+    ['loan_end', '死亡時の平均奨学金残高（万円）', avg(borrowers.map(({ s }) => loanDebt(s))), '奨学金を借りた人生'],
+    ['quals', '平均資格取得数', avg(r22.map(({ s }) => s.player.quals.length)), '22歳まで生きた人生'],
+    ['hobbies', '平均趣味保有数（年間契約）', hy ? sum(lives.map(({ st }) => st.hobbyCount)) / hy : 0, '18歳以上の人年（年末時点の契約数）'],
+    ['hobby_cost', '年間平均趣味費用（万円）', hy ? sum(lives.map(({ st }) => st.hobbyCost)) / hy : 0, '18歳以上の人年（年間契約の支払い）'],
+    ['met', '平均出会い人数', avg(lives.map(({ s }) => s.people.length)), '全人生（人物一覧に加わった人）'],
+    ['dated', '交際経験率', ratio(r18.filter(({ s }) => dated(s)).length, r18.length), '18歳まで生きた人生'],
+    ['married', '結婚経験率', ratio(r50.filter(({ s }) => marriedAges(s).length).length, r50.length), '50歳まで生きた人生'],
+    ['first_marriage', '平均初婚年齢（歳）', avg(firstMarriage), '結婚した人生'],
+    ['divorce', '離婚率', ratio(divorces, marriages), '結婚の件数（再婚を含む）'],
+    ['income', '平均年収（万円）', avg(incomes), '22〜64歳で収入のあった人年'],
+    ['savings', '死亡時の平均貯金額（万円）', avg(lives.map(({ s }) => s.player.savings)), '全人生'],
+    ['networth', '死亡時の平均純資産額（万円）', avg(lives.map(({ s }) => net(s))), '全人生（貯金−奨学金残高）'],
+    ['negative', '死亡時に貯金がマイナスの割合', ratio(lives.filter(({ s }) => s.player.savings < 0).length, lives.length), '全人生'],
+    ['prompts', '1人生あたりの平均選択回数', avg(lives.map(({ st }) => st.prompts)), '全人生（選択画面の表示回数）'],
+    ['prompts_required', '　うち必須（受験・進路・学費・内定）', avg(lives.map(({ st }) => st.required)), '全人生'],
+    ['prompts_per_year', '1年あたりの選択回数', sum(lives.map(({ st }) => st.prompts)) / sum(lives.map(({ s }) => s.death.age + 1)), '全人年'],
+  );
+  // 資格別取得率（22歳まで生きた人生）
+  const qualCount = {};
+  for (const { s } of r22) for (const q of s.player.quals) qualCount[q] = (qualCount[q] || 0) + 1;
+  const qualRates = Object.fromEntries(Object.entries(qualCount).sort((a, b) => b[1] - a[1]).map(([q, n]) => [q, n / r22.length]));
+  return { rows: out, qualRates, r22: r22.length };
+}
+
+const fmt = (key, v) => {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  if (/^(high|univ|tier_|univ_grad|loan_rate|dated|married|divorce|negative)/.test(key) && !/^(loan_max|loan_end)/.test(key)) return `${(v * 100).toFixed(1)}％`;
+  if (/^(lifespan|first_marriage|met|quals|hobbies|prompts)/.test(key)) return v.toFixed(2);
+  return Math.round(v).toLocaleString('ja-JP');
+};
+
+const names = patternArg === 'all' ? Object.keys(PATTERNS) : patternArg.split(',');
+const results = {};
 const t0 = Date.now();
-for (let i = 0; i < N; i++) {
-  const { s, st } = playLife(SEED0 + i);
-  st.kidOffered.forEach((x) => kidOffered.add(x));
-  st.kidChosen.forEach((x) => kidChosen.add(x));
-  for (const [k, v] of Object.entries(st.kinds)) kinds[k] = (kinds[k] || 0) + v;
-  lives.push({ s, st });
+for (const name of names) {
+  const pat = PATTERNS[name];
+  if (!pat) throw new Error(`パターンがありません: ${name}`);
+  const lives = [];
+  const kinds = {};
+  for (let i = 0; i < N; i++) {
+    const r = playLife(SEED0 + i, pat);
+    for (const [k, v] of Object.entries(r.st.kinds)) kinds[k] = (kinds[k] || 0) + v;
+    lives.push(r);
+  }
+  const m = metrics(lives);
+  const types = {};
+  for (const { s } of lives) for (const t of s.timeline) types[t.type] = (types[t.type] || 0) + 1;
+  results[name] = { label: pat.label, ...m, prompts: kinds, timelineTypes: types, events: avg(lives.map(({ s }) => s.timeline.filter((t) => TIMELINE_GROUPS[t.type] !== 'daily').length)) };
 }
 const ms = Date.now() - t0;
 
-const reached = (age) => lives.filter(({ s }) => s.death.age >= age);
-const tl = (s, type, pred = () => true) => s.timeline.filter((t) => t.type === type && pred(t));
-const enter = (s, id) => tl(s, 'school_enter', (t) => (id === 'high' ? ['high', 'high_easy'].includes(t.schoolId) : t.schoolId === id)).length > 0;
-const grad = (s, id) => tl(s, 'school_grad', (t) => t.schoolId === id).length > 0;
-const r16 = reached(16), r19 = reached(19), r23 = reached(23), r18 = reached(18), r50 = reached(50);
-const dated = (s) => s.people.some((x) => x.sinceAge !== null && x.sinceAge !== undefined);
-const marriedAges = (s) => s.people.filter((x) => x.marriedAge !== null && x.marriedAge !== undefined).map((x) => x.marriedAge);
-const marriages = sum(lives.map(({ s }) => marriedAges(s).length));
-const divorces = sum(lives.map(({ s }) => tl(s, 'divorce').length));
-const firstMarriage = lives.map(({ s }) => marriedAges(s)).filter((a) => a.length).map((a) => Math.min(...a));
-const incomes = lives.flatMap(({ s }) => s.ledgerHistory.filter((h) => h.age >= 22 && h.age <= 64 && h.income > 0).map((h) => h.income));
-const lifeAvgIncome = lives.map(({ s }) => {
-  const xs = s.ledgerHistory.filter((h) => h.age >= 22 && h.age <= 64);
-  return xs.length ? avg(xs.map((h) => h.income)) : null;
-}).filter((v) => v !== null);
-const events = lives.map(({ s }) => s.timeline.filter((t) => TIMELINE_GROUPS[t.type] !== 'daily').length);
-const seenLife = new Set(lives.flatMap(({ s }) => s.seenLife || []));
-const encounterBy = {};
-for (const { s } of lives) for (const x of s.people) if (x.metVia) encounterBy[x.metVia] = (encounterBy[x.metVia] || 0) + 1;
-for (const { s } of lives) for (const t of tl(s, 'meet_pass')) encounterBy._passed = (encounterBy._passed || 0) + 1;
-const typeCount = {};
-for (const { s } of lives) for (const t of s.timeline) typeCount[t.type] = (typeCount[t.type] || 0) + 1;
+// 表（行＝指標、列＝パターン）
+const keys = [];
+for (const n of names) for (const r of results[n].rows) if (!keys.some((k) => k[0] === r[0])) keys.push([r[0], r[1], r[3]]);
+const cell = (n, key) => results[n].rows.find((r) => r[0] === key)?.[2];
+console.log(`# ${N}人生 × ${names.length}パターン（シード ${SEED0}〜${SEED0 + N - 1}、${(ms / 1000).toFixed(1)}秒）\n`);
+console.log(`| 指標 | ${names.map((n) => results[n].label).join(' | ')} | 母数 |`);
+console.log(`|---|${names.map(() => '---').join('|')}|---|`);
+for (const [k, label, denom] of keys) console.log(`| ${label} | ${names.map((n) => fmt(k, cell(n, k))).join(' | ')} | ${denom} |`);
+console.log('\n## 資格別取得率（22歳まで生きた人生）');
+for (const n of names) console.log(`${results[n].label}: ${Object.entries(results[n].qualRates).map(([q, v]) => `${q} ${(v * 100).toFixed(1)}％`).join('、') || 'なし'}`);
+console.log('\n## 選択の内訳（合計）');
+for (const n of names) console.log(`${results[n].label}: ${JSON.stringify(results[n].prompts)}`);
 
-const out = {
-  policy: '自動進行＋無作為な選択（tools/simulate.mjs 冒頭参照）', lives: N, seeds: `${SEED0}〜${SEED0 + N - 1}`, ms,
-  metrics: [
-    ['平均寿命', `${f1(avg(lives.map(({ s }) => s.death.age)))}歳`, '全人生'],
-    ['高校進学率', pct(r16.filter(({ s }) => enter(s, 'high')).length, r16.length), '16歳まで生きた人生'],
-    ['大学進学率', pct(r19.filter(({ s }) => enter(s, 'university')).length, r19.length), '19歳まで生きた人生'],
-    ['大学卒業率', pct(r23.filter(({ s }) => grad(s, 'university')).length, r23.length), '23歳まで生きた人生'],
-    ['大学卒業率（入学者中）', pct(r23.filter(({ s }) => grad(s, 'university')).length, r23.filter(({ s }) => enter(s, 'university')).length), '23歳まで生き、大学に入学した人生'],
-    ['平均出会い人数', `${f1(avg(lives.map(({ s }) => s.people.length)))}人`, '全人生（人物一覧に加わった人。知り合ってそれきりの人を除く）'],
-    ['交際経験率', pct(r18.filter(({ s }) => dated(s)).length, r18.length), '18歳まで生きた人生'],
-    ['結婚経験率', pct(r50.filter(({ s }) => marriedAges(s).length).length, r50.length), '50歳まで生きた人生'],
-    ['平均初婚年齢', `${f1(avg(firstMarriage))}歳`, '結婚した人生'],
-    ['離婚率', pct(divorces, marriages), '結婚の件数（再婚を含む）'],
-    ['生涯未婚率', pct(r50.filter(({ s }) => !marriedAges(s).length).length, r50.length), '50歳まで生きた人生'],
-    ['平均年収（22〜64歳・収入のあった年）', `${Math.round(avg(incomes))}万円`, `${incomes.length}人年`],
-    ['平均年収（22〜64歳・人生ごとの平均の平均、無収入年を含む）', `${Math.round(avg(lifeAvgIncome))}万円`, '22歳まで生きた人生'],
-    ['死亡時の平均貯金', `${Math.round(avg(lives.map(({ s }) => s.player.savings)))}万円`, '全人生'],
-    ['1人生あたりの平均イベント数', `${f1(avg(events))}件`, '全人生（年表の項目のうち日常の行動を除く）'],
-    ['1人生あたりの平均選択回数', `${f1(avg(lives.map(({ st }) => st.prompts)))}回（必須 ${f1(avg(lives.map(({ st }) => st.required)))}・任意 ${f1(avg(lives.map(({ st }) => st.optional)))}）`, '全人生（必須の選択画面の表示回数）'],
-    ['1人生あたりの節目の通知', `${f1(avg(lives.map(({ st }) => st.notices)))}回`, '全人生'],
-  ],
-  coverage: {
-    kidOffered: `${kidOffered.size}/${KID_ACTIVITIES.length}`,
-    kidChosen: `${kidChosen.size}/${KID_ACTIVITIES.length}`,
-    kidNeverOffered: KID_ACTIVITIES.filter((k) => !kidOffered.has(k.id)).map((k) => `${k.id} ${k.label}`),
-    schoolLife: `${seenLife.size}/${SCHOOL_LIFE.length}`,
-    schoolLifeNever: SCHOOL_LIFE.filter((e) => !seenLife.has(e.id)).map((e) => e.id),
-    encounters: encounterBy,
-    encounterNever: ENCOUNTERS.filter((e) => !encounterBy[e.id]).map((e) => e.id),
-    prompts: kinds,
-    timelineTypes: typeCount,
-  },
-};
-
-console.log(`# ${N}人生シミュレーション（シード ${out.seeds}、${(ms / 1000).toFixed(1)}秒）\n`);
-console.log('| 指標 | 値 | 母数 |\n|---|---|---|');
-for (const [k, v, d] of out.metrics) console.log(`| ${k} | ${v} | ${d} |`);
-console.log('\n## 発生状況');
-console.log(JSON.stringify(out.coverage, null, 1));
-if (process.env.SIM_DEBUG) {
-  const hist = (xs, w = 5) => { const h = {}; for (const x of xs) { const k = Math.floor(x / w) * w; h[k] = (h[k] || 0) + 1; } return h; };
-  const ps = lives.flatMap(({ s }) => s.people);
-  console.log('交際開始年齢', hist(ps.filter((x) => x.sinceAge != null).map((x) => x.sinceAge)));
-  console.log('結婚年齢', hist(ps.filter((x) => x.marriedAge != null).map((x) => x.marriedAge)));
-  const ends = {}; for (const x of ps) if (x.endReason) ends[x.status + ':' + x.endReason] = (ends[x.status + ':' + x.endReason] || 0) + 1;
-  console.log('関係の終わり', ends);
-  const ts = {}; for (const { s } of lives) for (const t of s.timeline) if (['proposed','engaged','confessed','dating','breakup','propose_fail','marriage'].includes(t.type)) ts[t.type] = (ts[t.type] || 0) + 1;
-  console.log(ts);
+if (csvOut) {
+  const esc = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const lines = [['key', 'metric', ...names.map((n) => results[n].label), 'denominator'].map(esc).join(',')];
+  for (const [k, label, denom] of keys) {
+    lines.push([k, label, ...names.map((n) => { const v = cell(n, k); return v === null || v === undefined ? '' : Number(v.toFixed(4)); }), denom].map(esc).join(','));
+  }
+  fs.writeFileSync(csvOut, `${lines.join('\n')}\n`);
 }
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(out, null, 1));
+if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ lives: N, seeds: [SEED0, SEED0 + N - 1], ms, results }, null, 1));

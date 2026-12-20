@@ -36,16 +36,19 @@ test('010 大学に合格したら「大学1年生」と表示し、無職と表
   assert.equal(affiliation(s0).status, '高校を卒業（進路を選択中）');
   assert.ok(!life(s0).includes('無職'));
 
-  const opt = s0.pending.options.find((o) => o.id === 'university');
-  const s1 = resolve(s0, 'university', createScriptedRng([0, 0, 0, 0]));
+  // UAT3 015 で変更：大学は区分（私立大学など）を選んで受験し、所属は「私立大学1年生」のように区分名で表示する
+  const sU = resolve(s0, 'university', createRng(1));
+  assert.equal(affiliation(sU).status, '高校を卒業（進路を選択中）', '大学の区分を選んでいる間も無職にしない');
+  const opt = sU.pending.options.find((o) => o.id === 'univ_private');
+  const s1 = resolve(sU, 'univ_private', createScriptedRng([0, 0, 0, 0]));
   assert.equal(s1.lastResult.success, true);
   const a = affiliation(s1);
-  assert.equal(a.school, '大学1年生');
+  assert.equal(a.school, '私立大学1年生');
   assert.ok(a.major, '学部がある');
   assert.ok(!occupationLabel(s1).includes('無職'));
   const html = life(s1);
-  assert.ok(html.includes('大学1年生') && html.includes('学部') && !html.includes('無職'));
-  assert.ok(s1.lastResult.enroll.title.includes('大学に合格しました'));
+  assert.ok(html.includes('私立大学1年生') && html.includes('学部') && !html.includes('無職'));
+  assert.ok(s1.lastResult.enroll.title.includes('私立大学に合格しました'));
   assert.ok(s1.lastResult.enroll.lines.some((l) => l.startsWith('卒業予定')));
   assert.ok(!s1.lastResult.changed.some((c) => c.text.includes('無職')), '結果の変化に「無職 →」を出さない');
   assert.ok(opt.pct > 0);

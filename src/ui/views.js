@@ -8,9 +8,14 @@ import {
   region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle, affiliation,
 } from '../engine/state.js';
 import { STATUS_LABEL, PEOPLE_GROUPS } from '../data/relationships.js';
-import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare } from '../engine/finance.js';
+import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare, planShares, loanBalance, netWorth } from '../engine/finance.js';
 import { getActions, jobListings, actionTargets, actionOptions } from '../engine/game.js';
-import { CONTRACTS } from '../data/contracts.js';
+import { CONTRACTS, HOBBY_CATEGORIES } from '../data/contracts.js';
+import { SCHOOLS, UNIV_RULES } from '../data/education.js';
+import { qualCategories, heldQuals } from '../engine/quals.js';
+import { hobbyList, hobbyCostPerYear } from '../engine/contracts.js';
+import { PLAN_LABELS, isUniversity } from '../engine/school.js';
+import { scaleCost, scaleIncome } from '../engine/state.js';
 import { TIMELINE_GROUPS, TIMELINE_IMPORTANT, TIMELINE_FILTERS } from '../data/timelineTypes.js';
 import { ACTIONS_DONE_TEXT } from '../data/results.js';
 import { DEATH_GROUPS } from '../data/deathCauses.js';
@@ -196,13 +201,16 @@ function hudProfile(s) {
   const a = affiliation(s);
   const rows = [];
   if (a.school) rows.push(['所属', a.school]);
-  if (a.major) rows.push([p.school?.id === 'university' ? '学部' : '学科', a.major]);
+  if (a.major) rows.push([isUniversity(p.school?.id) ? '学部' : '学科', a.major]);
   if (a.work) rows.push([a.school ? 'アルバイト' : '仕事', `${a.work}${p.job ? `（${employment(p.job)}）` : ''}`]);
   if (!a.school && !a.work) rows.push(['所属', a.status]);
   if (p.job) rows.push(['年収', p.job.leave ? '休職中（無給）' : yen(p.job.salary)]);
   rows.push(['貯金', `<strong>${yen(p.savings)}</strong>`]);
   const rel = relationLine(s);
   if (rel) rows.push(['恋愛', esc(rel)]);
+  const hb = hobbyList(s);
+  if (hb.length) rows.push(['趣味', hb.map((h) => `${h.label}（${h.years}年目）`).join('・')]);
+  if (p.quals.length) rows.push(['資格', heldQuals(s).filter((q) => !q.below).map((q) => (q.score ? `${q.label} ${q.score}` : q.label)).join('・')]);
   return `<dl class="hud-prof">${rows.map(([k, v], i) => `<div><dt>${k}</dt><dd>${k === '貯金' || k === '恋愛' ? v : esc(v)}</dd></div>`).join('')}</dl>${p.ill ? '<p class="small">⚠ 病気療養中</p>' : ''}`;
 }
 
@@ -243,7 +251,8 @@ function actionsTab(s, ctx = {}) {
   const item = (a) => {
       const meta = [];
       if (a.cost) meta.push(`費用 ${yen(a.cost)}`);
-      if (a.options) meta.push(a.kind === 'contract' ? `年${yen(a.minCost)}〜（年間契約）` : `費用 ${yen(a.minCost)}〜`);
+      if (a.options && a.kind === 'qual') meta.push('分類ごとに資格を選ぶ');
+      else if (a.options) meta.push(a.kind === 'contract' ? `年${yen(a.minCost)}〜（毎年自動で続く）` : `費用 ${yen(a.minCost)}〜`);
       if (a.pct !== undefined) meta.push(`成功確率 ${a.pct}％`);
       if (a.kind === 'jobSearch') meta.push('見るだけなら回数を使わない');
       return `<li><button type="button" class="act" data-act="action" data-arg="${a.id}"${a.enabled ? '' : ' disabled aria-disabled="true"'}>
@@ -357,23 +366,38 @@ function moneyTab(s) {
   const inc = annualIncome(s);
   const tax = inc.support ? 0 : taxFor(inc.amount);
   const living = livingCost(s);
-  const tuition = tuitionShare(s);
+  const sc = p.school;
+  const scFee = sc ? scaleCost(s, SCHOOLS[sc.id]?.tuition || 0) : 0;
+  const shares = sc?.plan ? planShares(s, scFee, sc.plan) : null;
+  const tuition = shares ? shares.own - shares.loan : tuitionShare(s);
   const extras = s.year.ledger.extras;
   const extraSum = extras.reduce((a, e) => a + e.amount, 0);
-  const projected = s.year.ledger.start + inc.amount - tax - living.amount + extraSum - tuition;
+  const repay = !sc && p.loan?.balance && inc.amount >= scaleIncome(s, UNIV_RULES.deferIncome) ? Math.min(p.loan.balance, p.loan.repay || Math.max(1, Math.ceil(p.loan.borrowed / UNIV_RULES.repayYears))) : 0;
+  const projected = s.year.ledger.start + inc.amount - tax - living.amount + extraSum - tuition - repay;
   const hist = s.ledgerHistory.slice(-10).reverse();
   const contracts = p.contracts || [];
   const spend = [
     ...s.ledgerHistory.flatMap((h) => h.extras.map((e) => ({ ...e, age: e.age ?? h.age }))),
     ...extras.map((e) => ({ ...e, age: e.age ?? p.age })),
   ].filter((e) => e.amount < 0).slice(-30).reverse();
-  const TYPE = { once: '1回', contract: '年間契約', travel: '旅行', school: '学費' };
-  const contractHtml = `<h3>年間契約</h3>${contracts.length ? `<ul class="plain">${contracts.map((c) => {
+  const TYPE = { once: '1回', contract: '趣味', travel: '旅行', school: '学費', loan_repay: '奨学金の返還', loan_in: '奨学金の借入' };
+  const hobbyCost = hobbyCostPerYear(s);
+  const contractHtml = `<h3>趣味・習い事（年間）</h3>${contracts.length ? `<p class="small">1年間の趣味の費用：<strong>${yen(hobbyCost)}</strong>（年の初めに自動で支払う）</p><ul class="plain">${contracts.map((c) => {
     const d = CONTRACTS[c.id];
-    return `<li class="card contract"><div><strong>${esc(d?.label || c.id)}</strong>　<span class="tag">契約中</span></div>
-      <div class="small muted">${c.startAge}歳から・年の初めに自動更新（貯金が足りないときは終了）</div>
-      ${btn('cancel-contract', '解約する', { arg: c.id, cls: 'small' })}</li>`;
-  }).join('')}</ul>` : '<p class="muted small">契約中のものはない。「ジムを契約する」「習い事を始める」から契約できる。</p>'}`;
+    return `<li class="card contract"><div><strong>${esc(d?.label || c.id)}</strong>　<span class="tag">${p.age - c.startAge + 1}年目</span>　年${yen(d?.fee ? scaleCost(s, d.fee) : 0)}</div>
+      <div class="small muted">${c.startAge}歳から・年の初めに自動で続く（貯金が足りないときは、やめてお知らせする）</div>
+      ${btn('cancel-contract', 'やめる', { arg: c.id, cls: 'small' })}</li>`;
+  }).join('')}</ul>` : '<p class="muted small">続けている趣味はない。「新しい趣味を始める」から始められる。</p>'}`;
+  const loan = loanBalance(s);
+  const schoolHtml = sc?.plan || loan || p.parentPaid ? `<h3>学費・奨学金</h3><div class="card"><table class="ledger small">
+    ${sc?.plan ? `<tr><th>今年の学費（${esc(SCHOOLS[sc.id].label)}）<br><span class="small muted">${esc(PLAN_LABELS[sc.plan.id])}</span></th><td>${yen(scFee)}</td></tr>
+    <tr><th>親の負担<br><span class="small muted">本人の貯金からは引かない</span></th><td>${yen(shares.parent)}</td></tr>
+    <tr><th>本人の負担</th><td>${yen(shares.own)}${shares.loan ? `<br><span class="small muted">うち奨学金で借りる ${yen(shares.loan)}</span>` : ''}</td></tr>` : ''}
+    ${p.parentPaid ? `<tr><th>親が払った学費の合計</th><td>${yen(p.parentPaid)}</td></tr>` : ''}
+    <tr><th>奨学金（貸与）の残高</th><td>${yen(loan)}</td></tr>
+    ${p.loan?.repay ? `<tr><th>毎年の返還額</th><td>${yen(p.loan.repay)}</td></tr>` : ''}
+    <tr class="sum"><th>純資産（貯金−奨学金の残高）</th><td>${yen(netWorth(s))}</td></tr>
+  </table><p class="small muted">奨学金は卒業（在学の終了）の翌年から毎年返す。年収が少ない年は返還を猶予する。借りたお金は収入ではなく、借入と学費の支払いを分けて記録する。</p></div>` : '';
   const spendHtml = `<h3>支出の履歴</h3>${spend.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>内容</th><th>種類</th><th>金額</th></tr>${spend.map((e) => `<tr><td>${e.age ?? ''}</td><td class="l">${esc(e.label)}</td><td class="l">${TYPE[e.type] || '1回'}</td><td>${e.amount}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円・直近30件</p>` : '<p class="muted small">まだ支出はない。</p>'}`;
   return `<h3>今年の見込み（${p.age}歳）</h3>
   <div class="card"><table class="ledger">
@@ -382,11 +406,12 @@ function moneyTab(s) {
     <tr><th>簡易税額</th><td>−${yen(tax)}</td></tr>
     <tr><th>生活費（本人負担）<br><span class="small muted">${esc(living.note)}</span></th><td>−${yen(living.amount)}</td></tr>
     ${extras.map((e) => `<tr><th>臨時：${esc(e.label)} <span class="small muted">支払い済み</span></th><td>${e.amount >= 0 ? '＋' : '−'}${yen(Math.abs(e.amount))}</td></tr>`).join('')}
-    ${tuition ? `<tr><th>臨時：学費（本人負担）<span class="small muted">年末に計上</span></th><td>−${yen(tuition)}</td></tr>` : ''}
+    ${tuition ? `<tr><th>臨時：学費（本人負担${shares?.loan ? '・奨学金を除く' : ''}）<span class="small muted">年末に計上</span></th><td>−${yen(tuition)}</td></tr>` : ''}
+    ${!sc && p.loan?.balance ? `<tr><th>臨時：奨学金の返還 <span class="small muted">年末に計上${repay ? '' : '（今年は収入が少ないため猶予の見込み）'}</span></th><td>−${yen(repay)}</td></tr>` : ''}
     <tr class="sum"><th>年末貯金（見込み）</th><td>${yen(projected)}</td></tr>
   </table>
   <p class="small muted">年末貯金 ＝ 年初貯金 ＋ 年間収入 − 税 − 生活費 ＋ 臨時収支。行動で支払った分は支払い時に貯金から引かれ、年末に重ねて引かれることはない。年収はその年の最終的な職業で計算する。</p></div>
-  ${contractHtml}${spendHtml}
+  ${schoolHtml}${contractHtml}${spendHtml}
   <h3>年ごとの収支</h3>
   ${hist.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>収入</th><th>税</th><th>生活費</th><th>臨時</th><th>年末</th></tr>${hist.map((h) => `<tr><td>${h.age}</td><td>${h.income}</td><td>${h.tax}</td><td>${h.living}</td><td>${h.extras.reduce((a, e) => a + e.amount, 0)}</td><td>${h.end}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円</p>` : '<p class="muted">まだ記録がない。</p>'}`;
 }
@@ -417,8 +442,9 @@ export function sheetView(sheet, s, ctx) {
   let inner = '';
   switch (sheet.type) {
     case 'result': inner = resultSheet(s.lastResult, s, ctx); break;
-    case 'pending': inner = pendingSheet(s.pending,ctx.expanded); break;
-    case 'options': inner = optionsSheet(s, sheet.actionId); break;
+    case 'pending': inner = s.pending?.type === 'univ_exam' ? univSheet(s.pending, ctx) : pendingSheet(s.pending, ctx.expanded); break;
+    case 'options': inner = optionsSheet(s, sheet.actionId, sheet); break;
+    case 'quals': inner = qualsSheet(s, sheet); break;
     case 'summary': inner = summarySheet(s, ctx); break;
     case 'jobs': inner = jobsSheet(s); break;
     case 'targets': inner = targetsSheet(s, sheet.actionId); break;
@@ -480,22 +506,104 @@ function resultSheet(r, s, ctx = {}) {
     ${buttons}`;
 }
 
-/** 選択肢のある行動（年間契約・旅行）。金額・実行後の貯金・期待効果を見てから選ぶ */
-function optionsSheet(s, actionId) {
+/** 分類の切り替え（画面には分類を1つずつ出す） */
+function catChips(cats, current, act) {
+  return `<div class="chips" role="tablist">${cats.map((c) => `<button type="button" role="tab" class="btn${c.id === current ? ' selected' : ''}" aria-selected="${c.id === current}" data-act="${act}" data-arg="${esc(c.id)}">${esc(c.label)}</button>`).join('')}</div>`;
+}
+
+/** 選択肢のある行動（趣味・旅行）。金額・実行後の貯金・期待効果を見てから選ぶ */
+function optionsSheet(s, actionId, sheet = {}) {
   const a = getActions(s).find((x) => x.id === actionId);
   if (!a) return '<p>この行動は今は選べません。</p>';
   const opts = actionOptions(s, actionId);
   const travel = a.kind === 'travel';
-  return `<h3>${esc(travel ? '旅行に行く' : a.label)}</h3>
-    <p class="small">${travel ? '行き先は旅行の種類ごとに抽選で決まる。行動回数を1回使う。' : '1年分を今払い、来年からは年の初めに自動で更新される。解約は家計の画面からいつでもでき、行動回数は使わない（支払い済みの分は戻らない）。契約するときに行動回数を1回使う。'}</p>
+  if (travel) {
+    return `<h3>旅行に行く</h3>
+    <p class="small">行き先は旅行の種類ごとに抽選で決まる。行動回数を1回使う。</p>
     <ul class="opts">${opts.map((o) => `<li class="opt-card">
-      <div class="act-l">${esc(o.label)}${travel ? `（${yen(o.cost)}）` : ''}</div>
+      <div class="act-l">${esc(o.label)}（${yen(o.cost)}）</div>
       ${o.desc ? `<div class="act-d">${esc(o.desc)}</div>` : ''}
-      ${moneyBlock(s, o.cost, o.effects, o.annual ? '年間・自動更新' : '')}
-      ${o.reason === '契約中' ? '<span class="tag">契約中</span>' : ''}
-      ${btn('do-option', travel ? `${esc(o.label)}に行く` : `${esc(o.label)}を契約する`, { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
+      ${moneyBlock(s, o.cost, o.effects)}
+      ${o.disabled && o.reason && !o.reason.startsWith('貯金') ? `<span class="act-x">選べない：${esc(o.reason)}</span>` : ''}
+      ${btn('do-option', `${esc(o.label)}に行く`, { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
     </li>`).join('')}</ul>
-    ${btn('close-sheet', travel ? '旅行をやめる' : 'キャンセル', { cls: 'wide' })}`;
+    ${btn('close-sheet', '旅行をやめる', { cls: 'wide' })}`;
+  }
+  // 新しい趣味を始める（UAT3 020）：分類ごとに表示する
+  const cats = HOBBY_CATEGORIES.filter((c) => opts.some((o) => o.cat === c.id));
+  const cur = sheet.cat && cats.some((c) => c.id === sheet.cat) ? sheet.cat : cats[0]?.id;
+  const list = opts.filter((o) => o.cat === cur);
+  return `<h3>【新しい趣味を始める】</h3>
+    <p class="small">始めるときに1年分を払い、行動回数を1回使う。来年からは年の初めに自動で続き、費用を払う（行動回数は使わない）。やめるのは家計の画面からいつでもでき、行動回数は使わない。いくつでも続けられる。</p>
+    ${catChips(cats, cur, 'opt-cat')}
+    <ul class="opts">${list.map((o) => `<li class="opt-card">
+      <div class="act-l">${esc(o.label)}　<span class="tag">年${yen(o.cost)}</span>${o.reason === '続けている' ? ' <span class="tag">続けている</span>' : ''}</div>
+      ${o.desc ? `<div class="act-d">${esc(o.desc)}</div>` : ''}
+      <div class="small">効果：${esc(o.effectText || 'なし')}${o.note ? `／${esc(o.note)}` : ''}</div>
+      ${moneyBlock(s, o.cost, o.effects, '年間・毎年自動で続く')}
+      ${btn('do-option', `${esc(o.label)}を始める`, { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
+    </li>`).join('')}</ul>
+    <p class="small muted">ほかの趣味は、上の分類を切り替えて見られます。</p>
+    ${btn('close-sheet', 'キャンセル', { cls: 'wide' })}`;
+}
+
+/** 資格に挑戦する（UAT3 019）：分類ごとに表示し、独学・スクール・受験・見送るを選ぶ */
+function qualsSheet(s, sheet = {}) {
+  const cats = qualCategories(s);
+  const cur = sheet.cat && cats.some((c) => c.id === sheet.cat) ? sheet.cat : cats[0].id;
+  const c = cats.find((x) => x.id === cur);
+  const held = heldQuals(s);
+  const left = s.year.actionsLeft > 0;
+  const card = (v) => {
+    const status = v.type === 'score'
+      ? `自己ベスト：<strong>${esc(v.scoreText)}</strong>${v.last !== null ? `（前回 ${esc(v.last)}${esc(v.unit)}）` : ''}　今受けた場合の目安：${esc(v.expected)}${esc(v.unit)}（取得の目安 ${esc(v.passLine)}${esc(v.unit)}）`
+      : v.held ? `<span class="tag">取得済み（${v.heldAge ?? '?'}歳）</span>` : '';
+    const modes = [['self', '独学', v.selfFee], ['school', 'スクール', v.schoolFee], ['exam', v.viaCourse ? '国家試験を受ける' : '受験する', v.examFee]]
+      .filter(([, , fee]) => fee !== null && fee !== undefined);
+    return `<li class="opt-card">
+      <div class="act-l">${esc(v.label)}　<span class="tag">${v.stars}</span></div>
+      <div class="small">${status}</div>
+      ${v.type !== 'score' && v.pct !== null && !v.held ? `<div class="act-m">${pctBlock(v.pct, v.factors).replace('成功確率', '合格確率')}</div>` : ''}
+      <div class="small muted">受験料 ${yen(v.examFee)}${v.schoolFee !== null ? `・スクール 年${yen(v.schoolFee)}` : ''}${v.study ? `・学習の蓄積 ${v.study}` : ''}</div>
+      ${v.jobs.length ? `<div class="small">関連する仕事：${esc(v.jobs.join('、'))}</div>` : ''}
+      ${v.eligible ? `<div class="row">${modes.map(([m, l, fee]) => btn('do-qual', `${l}（${yen(fee)}）`, { arg: `${v.id}:${m}`, cls: m === 'exam' ? 'small primary' : 'small', disabled: !left || s.player.savings < fee })).join(' ')}</div>`
+        : `<span class="act-x">${esc(v.reasons.join('、'))}</span>`}
+    </li>`;
+  };
+  return `<h3>【資格に挑戦する】</h3>
+    <p class="small">独学・スクールで学ぶと「学習の蓄積」が増え、合格確率（スコア）が上がる。どれも行動回数を1回使う。今の貯金：${yen(s.player.savings)}${left ? '' : '（今年の行動回数は残っていない）'}</p>
+    <details class="card"><summary>保有している資格（${held.length}）</summary>${held.length ? `<ul class="plain">${held.map((q) => `<li>${esc(q.label)}${q.score ? `　${esc(q.score)}` : ''}${q.age !== null ? `（${q.age}歳で取得）` : ''}${q.below ? '　<span class="small muted">受験記録</span>' : ''}</li>`).join('')}</ul>` : '<p class="small muted">まだない。</p>'}</details>
+    ${catChips(cats, cur, 'qual-cat')}
+    <ul class="opts">${c.items.map(card).join('')}</ul>
+    ${btn('close-sheet', '見送る', { cls: 'wide' })}`;
+}
+
+/** 大学を受験する（UAT3 015）：区分・学部・学費の負担方法を選び、学費の合計と本人の負担を見てから受験する */
+function univSheet(pd, ctx = {}) {
+  const sel = ctx.univSel && ctx.univSel.pid === pd.id ? ctx.univSel : {};
+  const tiers = pd.options.filter((o) => o.majors);
+  const back = pd.options.find((o) => o.id === 'back');
+  const card = (o) => {
+    const cur = sel[o.id] || {};
+    const m = o.majors.find((x) => x.id === cur.major) || o.majors.find((x) => x.id === o.defaultMajor);
+    const plan = o.plans.find((x) => x.id === cur.plan && !x.disabled) || o.plans.find((x) => x.id === o.defaultPlan);
+    const own = plan.own;
+    return `<li class="opt-card univ">
+      <div class="act-l">${esc(o.tier)}　<span class="tag">難易度 ${esc(o.difficulty)}</span></div>
+      <label class="small">学部：<select data-univ="${esc(o.id)}" data-field="major">${o.majors.map((x) => `<option value="${esc(x.id)}"${x.id === m.id ? ' selected' : ''}>${esc(x.label)}（${x.pct}％）</option>`).join('')}</select></label>
+      <label class="small">学費：<select data-univ="${esc(o.id)}" data-field="plan">${o.plans.map((x) => `<option value="${esc(x.id)}"${x.id === plan.id ? ' selected' : ''}${x.disabled ? ' disabled' : ''}>${esc(x.label)}${x.disabled ? '（選べない）' : ''}</option>`).join('')}</select></label>
+      <p class="small">合格確率 <strong>${m.pct}％</strong>・年間学費 ${yen(o.fee)}・修業年数 ${m.years}年・卒業までの学費 ${yen(o.fee * m.years)}</p>
+      <p class="small">本人の負担：年${yen(own)}（卒業まで ${yen(own * m.years)}）${plan.loan ? '・奨学金で借りる' : ''}</p>
+      <p class="small muted">${esc(plan.note || '')}${o.plans.some((x) => x.disabled) ? `／${esc(o.plans.find((x) => x.disabled).reason)}` : ''}</p>
+      <p class="small">関連する職業：${esc(m.jobs.join('、') || '—')}</p>
+      <details class="small"><summary>合格確率の内訳</summary>${(m.factors || []).map((f) => `${esc(f.label)} ${signed(f.value)}`).join('／')}</details>
+      ${btn('resolve-univ', `受験する（${m.pct}％）`, { arg: o.id, cls: 'primary' })}
+    </li>`;
+  };
+  return `<h3>【${esc(pd.title)}】</h3><p class="pre">${esc(pd.text)}</p>
+    <p class="small muted">金額はゲーム用の目安です（実際の学費の統計ではありません）。親の負担は本人の貯金から引かれません。</p>
+    <ul class="opts">${tiers.map(card).join('')}</ul>
+    ${back ? btn('resolve', 'ほかの進路を選ぶ', { arg: 'back', cls: 'wide' }) : ''}`;
 }
 
 function pendingSheet(pd,expanded) {

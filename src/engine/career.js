@@ -3,6 +3,8 @@ import { CONTRACT_RATE } from '../data/jobCategories.js';
 import { JOBS, RANKS, EDU_LEVELS, QUALIFICATIONS, jobById } from '../data/jobs.js';
 import { SCHOOLS } from '../data/education.js';
 import { clampPct } from './rng.js';
+import { qualOfferFactors, qualSalaryBonus } from './quals.js';
+import { facultyBonus, schoolYears } from './school.js';
 import { eduRank, incomeCoef, addTimeline, jobTitle, nextId } from './state.js';
 import { STAT_LABELS, yen } from './util.js';
 
@@ -15,6 +17,7 @@ export function jobEligibility(state, job) {
   if (r.minAge && p.age < r.minAge) reasons.push(`${r.minAge}歳以上が対象`);
   if (r.maxAge && p.age > r.maxAge) reasons.push(`${r.maxAge}歳以下が対象`);
   if (r.qual && !p.quals.includes(r.qual)) reasons.push(`${QUALIFICATIONS[r.qual].label}が必要`);
+  for (const q of r.quals || []) if (!p.quals.includes(q)) reasons.push(`${QUALIFICATIONS[q].label}が必要`);
   if (r.edu && eduRank(p.edu) < eduRank(r.edu)) {
     if (!(r.alt && p.workYears >= r.alt.years)) {
       reasons.push(r.alt ? `${EDU_LEVELS[r.edu].label}以上、または職歴${r.alt.years}年以上が必要` : `${EDU_LEVELS[r.edu].label}以上が必要`);
@@ -42,6 +45,8 @@ export function offerChance(state, job) {
   if (hasFieldExperience(state, job.field)) factors.push({ label: '同じ分野の経験', value: 12 });
   if (p.age > 45) factors.push({ label: `年齢（${p.age}歳）`, value: -Math.round((p.age - 45) * 1.5) });
   if (eduRank(p.edu) >= 4 && job.base < 60) factors.push({ label: '大学卒業', value: 5 });
+  factors.push(...qualOfferFactors(state, job));
+  factors.push(...facultyBonus(state, job));
   const raw = factors.reduce((s, f) => s + f.value, 0);
   const pct = clampPct(Math.max(3, Math.min(95, raw)));
   return { pct, factors };
@@ -50,7 +55,8 @@ export function offerChance(state, job) {
 function offerSalary(state, job, rng) {
   const p = state.player;
   const expBonus = 1 + Math.min(15, p.workYears) * 0.01;
-  return Math.max(1, Math.round(job.salary * incomeCoef(state) * expBonus * (0.92 + rng.next() * 0.2)));
+  const qualBonus = 1 + qualSalaryBonus(state, job);
+  return Math.max(1, Math.round(job.salary * incomeCoef(state) * expBonus * qualBonus * (0.92 + rng.next() * 0.2)));
 }
 
 /** 求人を2〜3件生成（同じ年の間は同じ求人を表示する） */
@@ -93,7 +99,7 @@ export function acceptOffer(state, listing) {
   }
   if (p.school && listing.jobId!=='part_time') {
     const def = SCHOOLS[p.school.id];
-    if (p.school.yearsDone + 1 >= def.years) {
+    if (p.school.yearsDone + 1 >= schoolYears(p.school)) {
       p.school.graduateThenWork = true;
       notes.push(`${def.label}は年末に卒業する予定。`);
     } else {

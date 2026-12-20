@@ -506,10 +506,21 @@ function idbPut(page, rec) {
     await forceAct(page, 'play');
     assert.equal(await playLabel(page), 'Ⅱ 一時停止');
     await page.waitForSelector('.sheet [data-act="resolve"]');
+    // UAT3 015：区分・学部・学費の負担方法を選ぶ画面を経て受験する
     await clickAct(page, 'resolve', 'university');
+    await page.waitForSelector('.sheet [data-act="resolve-univ"]');
+    const tu = await page.locator('.sheet').innerText();
+    for (const w of ['難関国立大学', '私立医学部', '海外大学', '合格確率', '年間学費', '卒業までの学費', '本人の負担', '関連する職業', 'ほかの進路を選ぶ']) assert.ok(tu.includes(w), w);
+    await noHorizontalScroll(page, '大学の受験画面');
+    await page.selectOption('.sheet select[data-univ="univ_private"][data-field="major"]', 'law');
+    await page.waitForFunction(() => document.querySelector('.sheet select[data-univ="univ_private"][data-field="major"]')?.value === 'law');
+    await page.selectOption('.sheet select[data-univ="univ_private"][data-field="plan"]', 'loan');
+    await page.waitForFunction(() => document.querySelector('.sheet select[data-univ="univ_private"][data-field="plan"]')?.value === 'loan');
+    if (shots) await page.screenshot({ path: path.join(shots, 'univ-exam.png') });
+    await clickAct(page, 'resolve-univ', 'univ_private');
     await page.waitForSelector('.sheet .verdict');
     const t1 = await page.locator('.sheet').innerText();
-    assert.match(t1, /【大学受験の結果】/);
+    assert.match(t1, /【私立大学受験の結果】/);
     assert.match(t1, /合格しました|残念ながら、不合格でした/);
     assert.match(t1, /合格確率：\d+％/);
     assert.match(t1, /次に取れる行動/);
@@ -528,10 +539,11 @@ function idbPut(page, rec) {
     const failed = /不合格/.test(t1);
     await clickAct(page, 'ack-result');
     if (failed) {
-      await page.waitForSelector('.sheet [data-act="resolve"]');
-      const t3 = await page.locator('.sheet').innerText();
-      assert.match(t3, /高校卒業後の進路/);
-      assert.ok(!(await page.locator('.sheet [data-arg="university"]').count()), '不合格の大学は選び直しの候補にない');
+      await page.waitForSelector('.sheet [data-act="resolve-univ"]');
+      assert.ok(!(await page.locator('.sheet [data-act="resolve-univ"][data-arg="univ_private"]').count()), '不合格の大学は選び直しの候補にない');
+      await clickAct(page, 'resolve', 'back');
+      await page.waitForSelector('.sheet [data-arg="work"]');
+      assert.match(await page.locator('.sheet').innerText(), /高校卒業後の進路/);
       await clickAct(page, 'resolve', 'work');
     }
     assert.equal(await page.locator('.sheet .verdict').count(), 0);
@@ -730,6 +742,48 @@ function idbPut(page, rec) {
     assert.equal(raw.life.player.age, v1.life.player.age + 1);
     assert.deepEqual(raw.life.timeline.slice(0, v1.life.timeline.length), v1.life.timeline, '年表は消えない');
     await noHorizontalScroll(page, 'v1データ');
+  });
+
+  await step('UAT3 019/020 資格（分類ごと・受験）と趣味（分類ごと・始める・やめる）、家計の趣味費用', async () => {
+    const e = H.adultState({ age: 30, savings: 200, job: JOBS.find((j) => j.id === 'office_clerk') });
+    e.year.actionsLeft = 2;
+    e.year.actionsMax = 2;
+    await importState(e, 'uat3.json');
+    await clickAct(page, 'action', 'qual');
+    await page.waitForSelector('.sheet [data-act="qual-cat"]');
+    let t = await page.locator('.sheet').innerText();
+    assert.ok(t.includes('TOEIC') && !t.includes('日商簿記1級'), '最初は語学だけを表示');
+    await clickAct(page, 'qual-cat', 'acct');
+    await page.waitForSelector('.sheet [data-arg="boki3:exam"]');
+    t = await page.locator('.sheet').innerText();
+    for (const w of ['日商簿記1級', '公認会計士', '★', '受験料', '関連する仕事', '見送る']) assert.ok(t.includes(w), w);
+    await noHorizontalScroll(page, '資格の画面');
+    if (shots) await page.screenshot({ path: path.join(shots, 'quals.png') });
+    await clickAct(page, 'do-qual', 'boki3:exam');
+    await page.waitForSelector('.sheet [data-act="ack-result"]');
+    assert.match(await page.locator('.sheet').innerText(), /日商簿記3級の試験の結果/);
+    await clickAct(page, 'ack-result');
+    await clickAct(page, 'action', 'hobby');
+    await page.waitForSelector('.sheet [data-act="opt-cat"]');
+    await clickAct(page, 'opt-cat', 'sport');
+    await page.waitForSelector('.sheet [data-arg="running"]');
+    t = await page.locator('.sheet').innerText();
+    for (const w of ['新しい趣味を始める', 'ランニング', 'ゴルフ', '効果', '実行後の貯金', 'キャンセル']) assert.ok(t.includes(w), w);
+    await noHorizontalScroll(page, '趣味の画面');
+    if (shots) await page.screenshot({ path: path.join(shots, 'hobby.png') });
+    await clickAct(page, 'do-option', 'running');
+    await page.waitForSelector('.sheet [data-act="ack-result"]');
+    await clickAct(page, 'ack-result', 'back');
+    assert.match(await page.locator('.hud-prof').innerText(), /ランニング（1年目）/);
+    await clickAct(page, 'tab', 'money');
+    t = await page.locator('.tab-body').innerText();
+    assert.match(t, /1年間の趣味の費用/);
+    await noHorizontalScroll(page, '家計の画面');
+    if (shots) await page.screenshot({ path: path.join(shots, 'money-hobby.png'), fullPage: true });
+    await clickAct(page, 'cancel-contract', 'running');
+    await clickAct(page, 'cancel-contract-ok');
+    await page.waitForFunction(() => !document.querySelector('[data-act="cancel-contract"]'));
+    await clickAct(page, 'tab', 'actions');
   });
 
   await step('ページエラーがない', async () => {

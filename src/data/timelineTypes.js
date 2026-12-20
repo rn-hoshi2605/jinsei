@@ -11,6 +11,7 @@ export const TIMELINE_GROUPS = {
   family_school: 'family',
   bereavement: 'family',
   partner_retire: 'family',
+  qual_study: 'daily', // 資格の勉強（UAT3 019）
 };
 
 export const TIMELINE_IMPORTANT = [

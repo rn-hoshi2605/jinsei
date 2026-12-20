@@ -86,7 +86,7 @@ export function schoolLabel(school) {
 }
 
 /** 卒業後の進路を選んでいる最中か（卒業の通知と進路の選択） */
-const PATH_PENDING = ['exam_high', 'after_high', 'after_grad'];
+const PATH_PENDING = ['exam_high', 'after_high', 'after_grad', 'univ_exam'];
 
 /** 最後に卒業した学校のID（年表から） */
 export function lastGraduated(state) {

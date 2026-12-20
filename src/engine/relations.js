@@ -6,6 +6,7 @@ import { checkWhen } from './conditions.js';
 import { addTimeline, partner, activePeople } from './state.js';
 import { clampStat } from './util.js';
 import { createPerson, addAcquaintance, canDate, startDating, personalityLabel, encounterById, engage } from './romance.js';
+import { pickPartnerEvent, resolvePartnerEvent, anniversaryLine } from './partnerEvents.js';
 
 const fill = (t, vars) => t.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 
@@ -94,6 +95,9 @@ export function pickRelationEvent(state, rng) {
       options: def.options.map((o) => ({ ...o, pct: null })), ctx: { kind: 'propose', personId: ready.id },
     };
   }
+  // 恋人・配偶者との出来事（記念日の節目を優先）。UAT3 016
+  const pe = pickPartnerEvent(state, rng);
+  if (pe) return pe;
   if (!rng.chance(ROMANCE.relationSlotChance)) return null;
   // 恋愛の働きかけ（デート・告白）は年齢で起こりやすさが変わる
   const romantic = rng.chance(ageCurve(ROMANCE.romanceAgeCurve, p.age));
@@ -152,6 +156,7 @@ export function resolveRelation(state, pd, optionId, rng) {
     }
     return `${x.name}と連絡先を交換した。`;
   }
+  if (kind === 'anniv' || kind === 'partner_event') return resolvePartnerEvent(state, pd, optionId, rng);
   const x = state.people.find((y) => y.id === pd.ctx.personId);
   if (!x || x.alive === false) return '相手と連絡が取れなかった。';
   x.lastApproachAge = age;
@@ -228,6 +233,8 @@ export function resolveRelation(state, pd, optionId, rng) {
 export function relationshipLines(state, rng) {
   const notes = [];
   const pt = partner(state);
+  const al = anniversaryLine(state, rng);
+  if (al) notes.push(al);
   if (pt && rng.chance(ROMANCE.coupleLineChance)) {
     const t = fill(rng.pick(COUPLE_LINES[pt.status] || COUPLE_LINES.dating), { name: pt.name });
     pt.affection = clampStat(pt.affection + ROMANCE.coupleAffection);

@@ -196,10 +196,17 @@ test('T05 転職: 見送り・不採用・内定辞退では変化なし、承�
   assert.throws(() => act(noQual, 'job_search', { listingId: 'L1' }, createRng(1)), /看護師資格が必要/);
 
   // 教育課程の修了で資格が付く
-  let student = adultState({ age: 20 });
-  student.player.school = { id: 'nursing', yearsDone: 2, startAge: 18 };
-  student = advanceAll(student, createRng(3));
-  assert.ok(student.player.quals.includes('nurse'));
+  // UAT3 019 で変更：看護学校の卒業の年末に看護師国家試験を受け、合格すると資格が付く（不合格もありうる）
+  let passed = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    let student = adultState({ age: 20 });
+    student.player.school = { id: 'nursing', yearsDone: 2, startAge: 18 };
+    student = advanceAll(student, createRng(seed));
+    const tookExam = student.timeline.some((t) => t.qualId === 'nurse');
+    assert.ok(tookExam, '卒業の年に国家試験を受ける');
+    if (student.player.quals.includes('nurse')) passed++;
+  }
+  assert.ok(passed >= 10, `多くは合格する（${passed}/20）`);
 
   // 無職の人も応募でき、不採用でも次の選択肢が残る
   const jobless = adultState({ age: 23 });
@@ -244,6 +251,8 @@ test('T06 無収入でも好意・信頼が高ければ結婚できる。本人�
   for (let seed = 1; seed < 400 && !found; seed++) {
     const s = structuredClone(base);
     s.people[0].sinceAge = 25;
+    // UAT3 016：交際3周年は記念日の選択が人間関係の枠を使うので、記念日を祝った後の状態で確かめる
+    s.people[0].lastAnnivAge = s.player.age;
     const after = advance(s, createRng(seed), { forceSurvive: true });
     if (after.pending?.eventId === 'partner_proposes') {
       found = true;
@@ -366,8 +375,10 @@ test('T08 年初100万・収入400万・税40万・生活費200万・臨時支�
   const officeJob = { ...job('office_clerk'), salary: 400 };
   let s = adultState({ savings: 100, job: officeJob });
   const rng = createRng(1);
-  s = act(s, 'hobby', {}, rng); // 5万
-  s = act(s, 'hobby', {}, rng); // 5万
+  // UAT3 020 で変更：「趣味を楽しむ」（5万・単発）は趣味の年間契約（毎年自動で続く）になったため、
+  // 単発の支出として国内旅行（10万）と無料の行動で、同じ臨時支出10万を作る
+  s = act(s, 'travel', { optionId: 'domestic' }, rng); // 10万
+  s = act(s, 'volunteer', {}, rng); // 無料
   assert.equal(s.player.savings, 90, '支払いはその場で反映');
   const beforeRev = s.rev;
   const afterYear = advance(s, rng);

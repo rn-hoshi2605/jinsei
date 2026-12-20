@@ -9,13 +9,11 @@ export const EDU_LEVELS = {
   bachelor: { rank: 4, label: '大学卒業' },
 };
 
-export const QUALIFICATIONS = {
-  nurse: { label: '看護師資格' },
-  bookkeeping: { label: '簿記資格' },
-  care: { label: '介護資格' },
-};
+// 資格の名称は data/qualifications.js のマスタから作る（旧ID nurse / bookkeeping / care を含む）
+import { QUALS } from './qualifications.js';
+export const QUALIFICATIONS = Object.fromEntries(QUALS.map((q) => [q.id, { label: q.label }]));
 
-// req: minAge / maxAge / edu（最低学歴） / qual（必要資格） / alt: { years }（学歴の代わりに通算職歴年数で可） / minInt
+// req: minAge / maxAge / edu（最低学歴） / qual（必要資格・旧） / quals（必要資格。資格マスタの required から自動で設定） / alt: { years }（学歴の代わりに通算職歴年数で可） / minInt
 // stat: 内定確率に効く能力（int=知力, soc=対人能力）
 // field: 関連分野（同分野の職歴は内定確率に加点）
 import master from './jobsList.js';
@@ -33,7 +31,7 @@ const legacy = [
   { id: 'medical_clerk', title: '医療事務', salary: 350, base: 68, stat: 'int', field: 'medical', req: { minAge: 18, edu: 'high' } },
   { id: 'office_clerk', title: '一般事務', salary: 340, base: 62, stat: 'int', field: 'office', req: { minAge: 18, edu: 'high' } },
   { id: 'sales', title: '営業職', salary: 420, base: 55, stat: 'soc', field: 'sales', req: { minAge: 18, edu: 'high' } },
-  { id: 'accountant', title: '経理', salary: 430, base: 52, stat: 'int', field: 'office', req: { minAge: 18, qual: 'bookkeeping' } },
+  { id: 'accountant', title: '経理', salary: 430, base: 52, stat: 'int', field: 'office', req: { minAge: 18, edu: 'high' } },
   { id: 'care_leader', title: '介護福祉士', salary: 380, base: 60, stat: 'soc', field: 'care', req: { minAge: 20, qual: 'care' } },
   { id: 'nurse', title: '看護師', salary: 500, base: 40, stat: 'int', field: 'medical', req: { minAge: 20, qual: 'nurse' } },
   { id: 'designer', title: 'デザイナー', salary: 380, base: 45, stat: 'int', field: 'creative', req: { minAge: 18, edu: 'vocational', alt: { years: 4 } } },
@@ -57,6 +55,11 @@ for (const [title, category] of categories) {
   if (!prof) throw new Error(`職業カテゴリの既定値がありません: ${category}`);
   // 'v11_'+職業名 は v1.1 の保存データで使われるIDなので変えない
   JOBS.push({ id: `v11_${title}`, title, category, field: category, stat: prof.stat, salary: prof.salary, base: prof.base, req: { ...prof.req } });
+}
+// 資格がないと就けない職業（医師・薬剤師・弁護士・公認会計士・運転手など）。UAT3 019
+for (const j of JOBS) {
+  const need = QUALS.filter((q) => q.required.includes(j.title)).map((q) => q.id).filter((id) => id !== j.req.qual);
+  if (need.length) j.req = { ...j.req, quals: need };
 }
 
 /** 雇用形態（職業と分けて表示する） */

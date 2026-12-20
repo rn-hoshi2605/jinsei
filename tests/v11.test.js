@@ -110,7 +110,8 @@ test('休職中は仕事のイベント・行動が出ず、復職できる', ()
   s = act(s, 'resume', {}, createRng(1));
   assert.equal(s.player.job.leave, false);
   assert.ok(checkWhen(s, EVENTS.find((e) => e.id === 'work_bonus').when));
-  assert.equal(G.getActions(adultState({ savings: 50 })).find((a) => a.id === 'gym').minCost, 10);
+  // UAT3 020 で変更：ジムは趣味（hobby の gym）に統合
+  assert.equal(G.getActions(adultState({ savings: 50 })).find((a) => a.id === 'hobby').options.find((o) => o.id === 'gym').cost, 10);
 });
 
 test('場面イベント: ルール表とマスタの整合', () => {

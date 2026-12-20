@@ -13,7 +13,28 @@ export const FACULTIES = [
   { id: 'info', label: '情報学部', stat: 'int' },
   { id: 'art', label: '芸術学部', stat: 'art' },
   { id: 'sport', label: 'スポーツ科学部', stat: 'sport' },
+  // UAT3 015：6年制。卒業の年に国家試験を受ける（data/qualifications.js の doctor / pharm）
+  { id: 'med', label: '医学部', stat: 'int', years: 6 },
+  { id: 'pharm', label: '薬学部', stat: 'int', years: 6 },
 ];
+
+/** 学部と関連する職業分類（求人の内定確率に加点。受験画面の「関連する職業」に表示） */
+export const FACULTY_JOBS = {
+  econ: ['金融・保険・不動産', '経営・企画・コンサルティング', '事務・人事・管理'],
+  law: ['法律・会計', '行政・政治・国際協力'],
+  lit: ['報道・出版・言語', '教育・保育'],
+  sci: ['工業・製造・整備', '研究・学術・文化', '建築・土木・設備', '資源・エネルギー・環境'],
+  edu: ['教育・保育'],
+  soc: ['行政・政治・国際協力', '営業・広告・広報', '福祉・介護・心理'],
+  intl: ['旅行・宿泊・観光', '物流・貿易', '報道・出版・言語'],
+  info: ['IT・データ・通信'],
+  art: ['美術・デザイン・ゲーム', '映像・音楽・芸能', '工芸・服飾'],
+  sport: ['スポーツ・レジャー', '教育・保育'],
+  med: ['医療・保健'],
+  pharm: ['医療・保健', '研究・学術・文化'],
+};
+/** 学部の関連職業の内定確率への加点 */
+export const FACULTY_JOB_BONUS = 6;
 
 /** 専門学校の学科 */
 export const VOC_FIELDS = [

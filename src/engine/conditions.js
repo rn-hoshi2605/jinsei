@@ -1,5 +1,6 @@
 // 宣言的な発生条件（data/actions.js, data/events.js の when）を評価する
 import { partner, relationshipStatus, activePeople } from './state.js';
+import { SCHOOLS } from '../data/education.js';
 
 export function isExamYear(state) {
   const p = state.player;
@@ -72,7 +73,7 @@ export function checkWhen(state, when = {}) {
       // 在学中の学校（ID または ID の配列）
       case 'school': {
         const ids = Array.isArray(val) ? val : [val];
-        if (!p.school || !ids.includes(p.school.id)) return false;
+        if (!p.school || !(ids.includes(p.school.id) || ids.includes(SCHOOLS[p.school.id]?.kind))) return false;
         break;
       }
       case 'partTime': if ((p.job?.jobId === 'part_time') !== val) return false; break;

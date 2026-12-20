@@ -95,7 +95,9 @@ export function addAcquaintance(state, person, { status = 'acquaintance', record
   const acq = state.people.filter((x) => x.status === 'acquaintance');
   while (acq.length > MAX_ACQUAINTANCES) drift(state, acq.shift(), false);
   const fr = state.people.filter((x) => x.status === 'friend');
-  while (fr.length + state.people.filter((x) => x.status === 'close').length > MAX_FRIENDS) drift(state, fr.shift(), true);
+  // 親友だけで上限に達しているときは、友人がいなくなった時点で止める（親友は疎遠にしない）
+  const closeCount = state.people.filter((x) => x.status === 'close').length;
+  while (fr.length && fr.length + closeCount > MAX_FRIENDS) drift(state, fr.shift(), true);
 }
 
 function drift(state, person, record) {

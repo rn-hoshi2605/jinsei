@@ -18,9 +18,12 @@ import {
   generateListings, listingView, acceptOffer, endCurrentJob, promotionCheck, promotionChance, applyRank,
 } from './career.js';
 import {
-  examChance, enrollSchool, graduate, adultCourseOptions, highSchoolOptions, afterHighOptions, qualExamChance,
-  enrollInfo, graduationInfo, afterGradOptions, pickSchoolLife,
+  examChance, enrollSchool, graduate, adultCourseOptions, highSchoolOptions, afterHighOptions,
+  enrollInfo, graduationInfo, afterGradOptions, pickSchoolLife, schoolYears, univOptions, univSelection, scholarChance, PLAN_LABELS,
 } from './school.js';
+import { qualDef, qualEligibility, studyQual, takeQualExam, qualView, decayQualStudy, qualCategories } from './quals.js';
+import { QUAL_RULES } from '../data/qualifications.js';
+import { UNIV_TIERS } from '../data/education.js';
 import {
   createPerson, addAcquaintance, spendTime, confessCheck, confessChance, proposeCheck, proposeChance,
   startDating, engage, marry, endRelationship, yearlyRelationshipDrift, yearlyFriendship,
@@ -33,7 +36,7 @@ import {
 } from './effects.js';
 import { deathProbability, pickDeathCause, yearlyHealthDrift } from './mortality.js';
 import { newYear } from './birth.js';
-import { contractOptions, startContract, endContract, renewContracts, hasContract } from './contracts.js';
+import { contractOptions, startContract, endContract, renewContracts, hasContract, hobbyEvent } from './contracts.js';
 import { travelOptions, drawDestination, travelEpisode } from './travel.js';
 import { RESULT_DEFS } from '../data/results.js';
 import { JOBS } from '../data/jobs.js';
@@ -99,6 +102,10 @@ export function getActions(state) {
       item.options = opts;
       item.minCost = Math.min(...opts.map((o) => o.cost ?? o.fee));
     }
+    if (def.kind === 'qual') {
+      item.options = qualActionOptions(state);
+      item.minCost = item.options.length ? Math.min(...item.options.map((o) => o.cost)) : 0;
+    }
     if (def.kind === 'jobSearch') {
       item.canApply = state.year.actionsLeft > 0;
       if (!item.canApply) item.note = '行動回数が残っていないため、応募は来年から';
@@ -112,7 +119,7 @@ export function getActions(state) {
     }
     if (item.enabled && item.options && !item.options.some((o) => !o.disabled)) {
       item.enabled = false;
-      item.reason = item.options.every((o) => o.reason === '契約中') ? 'すべて契約中' : `貯金が足りない（${yen(item.minCost)}から）`;
+      item.reason = item.options.every((o) => o.reason === '続けている') ? 'すべて続けている' : `貯金が足りない（${yen(item.minCost)}から）`;
     }
     if (item.enabled) {
       let chk = null;
@@ -129,11 +136,6 @@ export function getActions(state) {
     }
     if (item.enabled && def.kind === 'promotion') {
       const ch = promotionChance(state);
-      item.pct = ch.pct;
-      item.factors = ch.factors;
-    }
-    if (item.enabled && def.kind === 'qualExam') {
-      const ch = qualExamChance(state);
       item.pct = ch.pct;
       item.factors = ch.factors;
     }
@@ -161,12 +163,29 @@ export function actionOptions(state, actionId) {
   return [];
 }
 
+/** 資格に挑戦する：資格と方法（独学・スクール・受験）の組み合わせ。id は「資格ID:方法」 */
+export function qualActionOptions(state) {
+  const out = [];
+  for (const c of qualCategories(state)) {
+    for (const v of c.items) {
+      if (!v.eligible) continue;
+      const modes = [['self', '独学', v.selfFee], ['school', 'スクール', v.schoolFee], ['exam', '受験', v.examFee]];
+      for (const [mode, label, cost] of modes) {
+        if (cost === null || cost === undefined) continue;
+        const reason = state.player.savings < cost ? `貯金が足りない（${yen(cost)}必要）` : null;
+        out.push({ id: `${v.id}:${mode}`, qualId: v.id, mode, cat: c.id, label: `${v.label}：${label}`, cost, disabled: !!reason, reason });
+      }
+    }
+  }
+  return out;
+}
+
 /** 年間契約の解約（行動回数を使わない・返金なし） */
 export function cancelContract(state, rev, contractId) {
   const s = begin(state, rev);
-  if (s.phase !== 'actions') throw new GameError('phase', '今は解約できません。');
-  if (!hasContract(s, contractId)) throw new GameError('unavailable', 'この契約はありません。');
-  endContract(s, contractId, '解約した');
+  if (s.phase !== 'actions') throw new GameError('phase', '今はやめられません。');
+  if (!hasContract(s, contractId)) throw new GameError('unavailable', 'この趣味は続けていません。');
+  endContract(s, contractId, 'やめた');
   return commit(s);
 }
 
@@ -296,9 +315,9 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       if (!opt) throw new GameError('unavailable', '契約が見つかりません。');
       if (opt.disabled) throw new GameError('disabled', opt.reason);
       const out = startContract(s, opt.id, rng);
-      res.title = `${opt.label}を年間契約`;
+      res.title = `${opt.label}を始めた`;
       res.notes = out.notes;
-      res.text = `${opt.label}と年間契約し、1年分の${yen(out.fee)}を支払った。来年からは年の初めに自動で更新される（家計の画面からいつでも解約できる）。`;
+      res.text = `趣味として${opt.label}を始めた（1年分の費用${yen(out.fee)}）。来年からは年の初めに自動で続き、費用を払う（行動回数は使わない。家計の画面からいつでもやめられる）。`;
       break;
     }
     case 'travel': {
@@ -315,26 +334,41 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       res.text = `${dest.text}へ${opt.label}に出かけた（費用${yen(opt.cost)}）。${ep}`;
       break;
     }
-    case 'qualExam': {
-      pay();
-      const ch = qualExamChance(s);
-      const ql = QUALIFICATIONS[def.qual].label;
-      res.key = 'qualExam';
-      res.label = ql;
-      if (roll(ch.pct)) {
-        p.quals.push(def.qual);
-        p.examPrep = 0;
-        addTimeline(s, 'qual', `${ql}を取得した。`);
-        res.text = `試験に合格し、${ql}を取得した。`;
+    case 'qual': {
+      // 資格に挑戦する（UAT3 019）：独学・スクールで学ぶか、受験する。どれも行動回数を1回使う
+      const [qid, qmode] = params.qualId ? [params.qualId, params.mode] : String(params.optionId || '').split(':');
+      const q = qualDef(qid);
+      if (!q) throw new GameError('unavailable', '資格が見つかりません。');
+      const el = qualEligibility(s, q);
+      if (!el.ok) throw new GameError('disabled', el.reasons.join('、'));
+      const mode = qmode;
+      if (!['self', 'school', 'exam'].includes(mode) || (q.noSchool && mode !== 'exam')) throw new GameError('unavailable', '選べない方法です。');
+      const fee = mode === 'exam' ? scaleCost(s, q.examFee) : mode === 'school' ? scaleCost(s, q.schoolFee) : scaleCost(s, QUAL_RULES.selfFee);
+      if (p.savings < fee) throw new GameError('disabled', `貯金が足りない（${yen(fee)}必要）`);
+      res.label = q.label;
+      if (mode === 'exam') {
+        const out = takeQualExam(s, q, rng);
+        res.title = `${q.label}の試験の結果`;
+        res.text = out.text;
+        if (q.type === 'score') {
+          res.score = { value: out.score, prev: out.prev, best: out.best, unit: q.score.unit };
+        } else {
+          res.key = 'qualExam';
+          Object.assign(res, { pct: out.pct, roll: out.roll, success: out.pass, factors: out.factors });
+        }
       } else {
-        addTimeline(s, 'qual_fail', `${ql}の試験に挑んだが、不合格だった。`);
-        res.text = '不合格だった。勉強を続ければ合格の可能性が上がる。';
+        const out = studyQual(s, q, mode, rng);
+        const v = qualView(s, q);
+        res.title = `${q.label}の${mode === 'school' ? '資格スクールに通った' : '勉強をした'}`;
+        res.text = `${mode === 'school' ? '資格スクールで' : '独学で'}${q.label}の勉強をした（費用${yen(out.fee)}）。学習の蓄積 ＋${out.gain}。${q.type === 'score' ? `今受けた場合のスコアの目安：${v.expected}${q.score.unit}` : `今の合格確率：${v.pct}％`}`;
+        addTimeline(s, 'qual_study', `${q.label}の${mode === 'school' ? '資格スクールに通った' : '勉強をした'}。`, { qualId: q.id });
       }
       break;
     }
     case 'enroll': {
       const opt = adultCourseOptions(s).find((o) => o.id === params.courseId);
       if (!opt || opt.disabled) throw new GameError('disabled', opt ? opt.reason : '課程が見つかりません。');
+      if (opt.plan && opt.plan.id === 'self' && p.savings < 0) throw new GameError('disabled', '貯金が足りません。');
       const label = SCHOOLS[opt.id].label;
       res.key = 'enroll';
       res.label = label;
@@ -343,7 +377,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
           addTimeline(s, 'quit', `進学のため${p.job.title}を退職した。`);
           endCurrentJob(s, '進学のため退職');
         }
-        enrollSchool(s, opt.id, '入学した', { rng });
+        enrollSchool(s, opt.id, '入学した', { rng, major: opt.major || undefined, plan: opt.plan || undefined });
         res.enroll = enrollInfo(s, { passed: true });
         res.text = `${label}に合格し、入学した。`;
       } else {
@@ -492,7 +526,7 @@ function offerNote(state, listing) {
   if (p.job) parts.push(`今の${p.job.title}（${yen(p.job.salary)}）は退職`);
   if (p.school) {
     const def = SCHOOLS[p.school.id];
-    parts.push(p.school.yearsDone + 1 >= def.years ? `${def.label}は年末に卒業` : `${def.label}は中退`);
+    parts.push(p.school.yearsDone + 1 >= schoolYears(p.school) ? `${def.label}は年末に卒業` : `${def.label}は中退`);
   }
   return parts.join('・');
 }
@@ -501,7 +535,6 @@ const FLAVOR = {
   leave:'仕事を休むことにした。',resume:'職場に戻った。',
   checkup:'健康診断を受けた。結果を見て、生活を見直すきっかけになった。',drawing:'絵を描いた。',
   fine_dining:'高級レストランで、ゆっくりと食事を楽しんだ。',brand:'前から欲しかったブランド品を買った。',
-  qual_school:'資格スクールに通い、試験に向けて勉強した。',
   picture_books: '家族に絵本を読んでもらった。', play_outside: '外で思いきり遊んだ。', family_play: '家族とゆっくり遊んだ。',
   park_friends: '公園で友だちと遊んだ。', study: '机に向かって勉強した。', reading: '本を読んで過ごした。',
   play_friends: '友だちと遊んだ。', sports: '体を動かした。', career_talk: '先生や家族に進路を相談した。',
@@ -549,6 +582,7 @@ export function advanceYear(state, rev, rng, opts = {}) {
   s.endQueue = [];
   // その年に通った学校（学費の計算用。年末に卒業しても最終学年の分を払う）
   s.yearSchoolId = s.player.school?.id ?? null;
+  s.yearSchoolPlan = s.player.school?.plan ?? null;
   // 学校生活の出来事（通常イベント：止めずに表示・記録）
   if (!opts.forceNoEvent) {
     const life = pickSchoolLife(s, rng);
@@ -596,7 +630,7 @@ function fullTimeJob(p) {
 
 // 卒業して進路を選ぶ（卒業の案内と進路の選択を1つの画面にまとめる）
 function gradPending(s, type, g, pathLabel, options) {
-  const info = graduationInfo(s, g.id, g.startAge);
+  const info = graduationInfo(s, g.id, g.startAge, [], g);
   makePending(s, {
     source: 'mandatory', type, title: info.title, milestone: true,
     text: `${info.lines.join('\n')}\n${pathLabel}を選択してください。`,
@@ -613,10 +647,9 @@ function handleSchool(s, rng) {
   }
   if (p.school) {
     p.school.yearsDone += 1;
-    const def = SCHOOLS[p.school.id];
-    if (p.school.yearsDone < def.years) return;
+    if (p.school.yearsDone < schoolYears(p.school)) return;
     const thenWork = p.school.graduateThenWork;
-    const g = graduate(s);
+    const g = graduate(s, rng);
     s.yearNotes.push(g.text);
     if (g.id === 'elementary') {
       const info = graduationInfo(s, g.id, g.startAge, ['来年から中学校に通います（中学校1年生）。']);
@@ -624,7 +657,7 @@ function handleSchool(s, rng) {
       addNotice(s, { kind: 'grad', title: info.title, lines: info.lines, button: '中学校生活を始める' });
       s.yearNotes.push('来年から中学校に通う。');
     } else if (fullTimeJob(p)) {
-      const info = graduationInfo(s, g.id, g.startAge, [`来年から内定先（${p.job.title}）で働きます。`]);
+      const info = graduationInfo(s, g.id, g.startAge, [`来年から内定先（${p.job.title}）で働きます。`], g);
       addNotice(s, { kind: 'grad', title: info.title, lines: info.lines, button: '社会人生活を始める' });
       if (thenWork) addTimeline(s, 'path_job', `卒業後、${p.job.title}として働くことになった。`);
     } else if (g.id === 'middle') {
@@ -662,6 +695,8 @@ function settle(s, rng, opts) {
   const p = s.player;
   const ledger = settleYear(s);
   s.ledgerHistory.push(ledger);
+  for (const n of ledger.notes || []) s.yearNotes.push(n);
+  decayQualStudy(s);
   if (p.job&&!p.job.leave) {
     p.job.yearsInJob += 1;
     p.workYears += 1;
@@ -691,6 +726,11 @@ function settle(s, rng, opts) {
   yearlyRelationshipDrift(s);
   for (const n of yearlyFriendship(s)) s.yearNotes.push(n);
   if (!opts.forceNoEvent) for (const n of relationshipLines(s, rng)) s.yearNotes.push(n);
+  // 趣味の出来事（年に1回まで・選択なし）。UAT3 020
+  if (!opts.forceNoEvent) {
+    const h = hobbyEvent(s, rng);
+    if (h) s.yearNotes.push(h);
+  }
   // 婚約した翌年の年末に結婚する（重要なお知らせ）
   const fiance = partner(s);
   if (fiance && fiance.status === 'engaged' && p.age - fiance.engagedAge >= ROMANCE.engagementYears && fiance.alive !== false) {
@@ -782,7 +822,7 @@ function updateFamily(s, rng, opts) {
 
 // きょうだいが働き始めるときの職業（職業マスタのうち、学歴や資格の条件がないもの）
 function siblingJob(rng) {
-  const pool = JOBS.filter((j) => j.req && !j.req.edu && !j.req.qual && j.id !== 'part_time' && (j.req.minAge || 0) <= 20);
+  const pool = JOBS.filter((j) => j.req && !j.req.edu && !j.req.qual && !j.req.quals && j.id !== 'part_time' && (j.req.minAge || 0) <= 20);
   const j = pool.length ? rng.pick(pool) : null;
   return j ? { id: j.id, title: j.title } : { id: 'company_employee', title: '一般事務員' };
 }
@@ -821,14 +861,19 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
   const s = begin(state, rev);
   const pd = s.pending;
   if (!pd || pd.id !== pendingId) throw new GameError('stale', 'この選択はすでに確定しています。');
-  const opt = pd.options.find((o) => o.id === optionId);
+  // 大学の受験は「区分:学部:学費の負担方法」で選ぶ
+  const [baseId, subA, subB] = String(optionId).split(':');
+  const opt = pd.options.find((o) => o.id === baseId);
   if (!opt || opt.disabled) throw new GameError('disabled', opt?.reason || '選べない選択肢です。');
+  const sel = pd.type === 'univ_exam' && opt.majors ? univSelection(opt, subA, subB) : null;
+  if (pd.type === 'univ_exam' && opt.majors && !sel) throw new GameError('disabled', '学部・学費の負担方法を選び直してください。');
+  const rollPct = sel ? sel.major.pct : opt.pct;
   const before = snapshot(s);
   s.pending = null;
   const res = { title: pd.title, text: '', success: null, pct: null, roll: null, notes: [] };
   let r = null;
-  if (opt.pct !== null && opt.pct !== undefined) {
-    r = rollSuccess(opt.pct, rng);
+  if (rollPct !== null && rollPct !== undefined) {
+    r = rollSuccess(rollPct, rng);
     Object.assign(res, { pct: r.pct, roll: r.roll, success: r.success });
   }
   const p = s.player;
@@ -846,12 +891,56 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
       break;
     }
     case 'relation': res.text = resolveRelation(s, pd, optionId, rng); break;
+    case 'univ_exam': {
+      const tried = [...pd.ctx.tried];
+      const parent = pd.ctx.parent;
+      if (baseId === 'back') {
+        res.text = '大学以外の進路を選ぶ。';
+        res.nav = true;
+        reopenPath(s, parent, tried);
+        break;
+      }
+      const def = SCHOOLS[baseId];
+      res.key = 'exam';
+      res.label = def.label;
+      if (r.success) {
+        let plan = { id: sel.plan.id };
+        if (plan.id === 'scholar') {
+          const sr = rollSuccess(scholarChance(s).pct, rng);
+          plan = sr.success ? { id: 'scholar', exempt: true } : { id: 'loan', scholarFailed: true };
+          res.notes.push(sr.success ? '特待生に選ばれ、学費が免除になった。' : '特待生の審査には通らなかったため、貸与型奨学金を利用する。');
+        }
+        addTimeline(s, 'exam_pass', `${def.label}の${sel.major.label}に合格した。`);
+        enrollSchool(s, baseId, '入学した', { major: sel.major.label, plan });
+        res.enroll = enrollInfo(s, { passed: true });
+        res.text = `${def.label}の${sel.major.label}に合格した。学費は${PLAN_LABELS[plan.id]}。`;
+      } else {
+        tried.push(baseId);
+        addTimeline(s, 'exam_fail', `${def.label}の${sel.major.label}を受験したが、不合格だった。`);
+        res.text = `${def.label}は不合格だった。ほかの大学や進路を選ぶ。`;
+        if (UNIV_TIERS.every((t) => tried.includes(t))) reopenPath(s, parent, tried);
+        else {
+          makePending(s, { ...pd, id: undefined, options: univOptions(s, tried), ctx: { ...pd.ctx, tried } });
+          s.pending.id = nextId(s, 'pd');
+        }
+      }
+      break;
+    }
     case 'exam_high':
     case 'after_high':
     case 'after_grad':
     case 'exam_retry': {
       const tried = [...pd.ctx.tried];
-      if (SCHOOLS[optionId] && r) {
+      if (optionId === 'university') {
+        res.text = '大学の区分と学部を選んで受験する。';
+        res.nav = true;
+        makePending(s, {
+          source: 'mandatory', type: 'univ_exam', title: '大学を受験する',
+          text: '受験する大学の区分・学部と、学費の負担方法を選んでください。合格確率は知力・受験勉強・生活方針などで決まり、家の収入は関係しません。',
+          options: univOptions(s, tried.filter((t) => UNIV_TIERS.includes(t))),
+          ctx: { tried: tried.filter((t) => UNIV_TIERS.includes(t)), parent: { type: pd.type, title: pd.title, text: pd.text, milestone: pd.milestone, tried, gradId: pd.ctx.gradId } },
+        });
+      } else if (SCHOOLS[optionId] && r) {
         const label = SCHOOLS[optionId].label;
         res.key = 'exam';
         res.label = optionId === 'high' ? '第一志望の高校' : label;
@@ -906,6 +995,13 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
   finishResult(s, res, before);
   if (s.phase === 'yearEnd' && !s.pending) processQueue(s, rng, opts);
   return commit(s);
+}
+
+/** 大学の受験画面から、もとの進路の選択に戻る（受験した区分は tried に残す） */
+function reopenPath(s, parent, univTried) {
+  const tried = [...new Set([...(parent.tried || []), ...univTried])];
+  const options = parent.type === 'after_grad' ? afterGradOptions(s, tried, parent.gradId) : parent.type === 'exam_high' ? highSchoolOptions(s, tried) : afterHighOptions(s, tried);
+  makePending(s, { source: 'mandatory', type: parent.type, title: parent.title, text: parent.text, milestone: parent.milestone, options, ctx: { tried, gradId: parent.gradId } });
 }
 
 export function isBlocked(state) {

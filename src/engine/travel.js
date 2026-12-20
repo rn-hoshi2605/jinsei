@@ -13,7 +13,9 @@ export const residenceCountry = (state) => state.residence || state.country;
 export function travelOptions(state) {
   return TRAVEL_OPTIONS.map((o) => {
     const cost = scaleCost(state, o.cost);
-    const reason = state.player.savings < cost ? `貯金が足りない（${yen(cost)}必要）` : null;
+    // 趣味「海外旅行」（年間）を続けている間は、単発の海外旅行と二重に払わない
+    const hobby = o.id === 'overseas' && (state.player.contracts || []).some((c) => c.id === 'travel_abroad');
+    const reason = hobby ? '趣味「海外旅行」で毎年出かけている' : state.player.savings < cost ? `貯金が足りない（${yen(cost)}必要）` : null;
     return { ...o, cost, disabled: !!reason, reason };
   });
 }

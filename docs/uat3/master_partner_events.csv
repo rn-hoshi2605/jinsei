@@ -1,0 +1,68 @@
+﻿ID,段階,タイトル,条件,選択肢,費用（万円）,好みのタグ,効果
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,高級ディナー,3,luxury,好意 3〜5 / 幸福度 2〜3
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,温泉旅行,8,trip・luxury,好意 4〜6 / 信頼 1〜2 / 幸福度 3〜4
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,プレゼント,5,gift,好意 3〜5 / 幸福度 1〜2
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,手料理でお祝い,1,home,好意 3〜5 / 信頼 1〜2 / 幸福度 1〜2
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,手紙を書く,0,letter,好意 2〜4 / 信頼 2〜3 / 幸福度 1〜1
+anniversary,交際・結婚,記念日（節目の年）,交際・結婚の1/3/5/10/15/20/25/30/35/40/45/50年目,特に何もしない,0,none,好意 -3〜-1 / 信頼 -1〜0
+pe_birthday,dating・married,{name}の誕生日,間隔3年,プレゼントを贈る,3,gift,好意 3〜5
+pe_birthday,dating・married,{name}の誕生日,間隔3年,サプライズで祝う,2,surprise,好意 3〜5 / 幸福度 1〜2
+pe_birthday,dating・married,{name}の誕生日,間隔3年,メッセージカードを書く,0,letter,好意 2〜3 / 信頼 1〜2
+pe_christmas,dating,クリスマスの過ごし方,間隔3年,レストランで食事,3,luxury,好意 3〜4 / 幸福度 2〜3
+pe_christmas,dating,クリスマスの過ごし方,間隔3年,家でゆっくり過ごす,1,home,好意 2〜4 / 信頼 1〜2 / 幸福度 1〜2
+pe_christmas,dating,クリスマスの過ごし方,間隔3年,イルミネーションを見に行く,0,surprise,好意 2〜3 / 幸福度 1〜2
+pe_first_trip,dating,初めての二人旅,一度だけ,一泊旅行に行く,5,trip,好意 4〜6 / 信頼 2〜3 / 幸福度 3〜4
+pe_first_trip,dating,初めての二人旅,一度だけ,日帰りで出かける,1,home,好意 2〜4 / 幸福度 1〜2
+pe_first_trip,dating,初めての二人旅,一度だけ,今回は見送る,0,none,好意 -2〜0
+pe_surprise,dating・married,ちょっとしたサプライズ,間隔4年,花を贈る,1,surprise・gift,好意 2〜4
+pe_surprise,dating・married,ちょっとしたサプライズ,間隔4年,感謝の手紙を書く,0,letter,好意 2〜3 / 信頼 2〜3
+pe_surprise,dating・married,ちょっとしたサプライズ,間隔4年,照れくさいのでやめておく,0,none,
+pe_meet_parents,dating,家族へのあいさつ,一度だけ 2年以上,あいさつに行く,1,talk,好意 3〜5 / 信頼 3〜5 / 結婚への気持ち 8〜12
+pe_meet_parents,dating,家族へのあいさつ,一度だけ 2年以上,もう少し先にしたい,0,none,信頼 -2〜0
+pe_cohabit,dating,一緒に暮らす話,一度だけ 2年以上 20歳以上,前向きに考える,0,talk,好意 3〜4 / 信頼 2〜3 / 結婚への気持ち 5〜8
+pe_cohabit,dating,一緒に暮らす話,一度だけ 2年以上 20歳以上,今はまだ早い,0,talk,信頼 0〜1
+pe_values,dating・married,価値観の違い,間隔5年,じっくり話し合う,0,talk,信頼 2〜4 / 好意 0〜2
+pe_values,dating・married,価値観の違い,間隔5年,相手に合わせる,0,home,好意 1〜3 / 幸福度 -2〜-1
+pe_values,dating・married,価値観の違い,間隔5年,気にしないことにする,0,none,信頼 -3〜-1
+pe_long_distance,dating,遠距離の相談,一度だけ 1年以上,応援して、連絡を欠かさない,0,letter・talk,信頼 3〜5 / 好意 1〜3
+pe_long_distance,dating,遠距離の相談,一度だけ 1年以上,会いに行く約束をする,3,trip,好意 3〜5 / 信頼 2〜3
+pe_long_distance,dating,遠距離の相談,一度だけ 1年以上,不安だと伝える,0,talk,信頼 0〜2 / 好意 -1〜1
+pe_quarrel,dating・married,{name}とけんか,間隔3年,自分から謝る,0,talk,信頼 2〜4 / 好意 1〜3
+pe_quarrel,dating・married,{name}とけんか,間隔3年,好きなものをごちそうして仲直り,1,gift,好意 2〜3
+pe_quarrel,dating・married,{name}とけんか,間隔3年,少し時間をおく,0,none,好意 -3〜-1 / 信頼 -2〜0
+pe_marriage_talk,dating,結婚の話,一度だけ 2年以上 22歳以上,真剣に話し合う,0,talk,信頼 3〜4 / 結婚への気持ち 10〜15
+pe_marriage_talk,dating,結婚の話,一度だけ 2年以上 22歳以上,まだ考えられないと伝える,0,talk,結婚への気持ち -8〜-4 / 信頼 0〜1
+pe_ring,engaged,婚約指輪,一度だけ,指輪を贈る,30,luxury・gift,好意 4〜6 / 幸福度 2〜3
+pe_ring,engaged,婚約指輪,一度だけ,シンプルな指輪にする,10,gift,好意 3〜4 / 幸福度 1〜2
+pe_ring,engaged,婚約指輪,一度だけ,指輪の代わりに記念の品を選ぶ,2,home,好意 2〜3 / 信頼 1〜2
+pe_ring,engaged,婚約指輪,一度だけ,指輪はあとにして、手紙で気持ちを伝える,0,letter,好意 1〜3 / 信頼 1〜2
+pe_wedding,engaged,結婚式の相談,一度だけ,友人も招いて式を挙げる,150,luxury,好意 3〜5 / 幸福度 3〜4 / 対人能力 1〜2
+pe_wedding,engaged,結婚式の相談,一度だけ,家族だけで小さく挙げる,40,home,好意 3〜4 / 幸福度 2〜3
+pe_wedding,engaged,結婚式の相談,一度だけ,写真だけ撮る,10,home,好意 2〜3 / 幸福度 1〜2
+pe_wedding,engaged,結婚式の相談,一度だけ,式は挙げない,0,none,
+pe_families,engaged,両家の顔合わせ,一度だけ,料亭で食事会をする,5,luxury,信頼 3〜4 / 好意 1〜2
+pe_families,engaged,両家の顔合わせ,一度だけ,実家に集まる,1,home,信頼 3〜4 / 好意 1〜2
+pe_families,engaged,両家の顔合わせ,一度だけ,まずはオンラインであいさつする,0,talk,信頼 1〜3
+pe_honeymoon,engaged,新婚旅行の相談,一度だけ,海外へ行く,60,trip・luxury,好意 4〜6 / 幸福度 3〜4
+pe_honeymoon,engaged,新婚旅行の相談,一度だけ,国内の温泉へ行く,15,trip,好意 3〜5 / 幸福度 2〜3
+pe_honeymoon,engaged,新婚旅行の相談,一度だけ,落ち着いてから考える,0,none,
+pe_couple_trip,married,夫婦旅行,間隔4年,旅行に行く,10,trip,好意 3〜5 / 幸福度 3〜4
+pe_couple_trip,married,夫婦旅行,間隔4年,近場で一日過ごす,1,home,好意 2〜3 / 幸福度 1〜2
+pe_couple_trip,married,夫婦旅行,間隔4年,今年は見送る,0,none,
+pe_chores,married,家事の分担,間隔6年,半分ずつ分担する,0,talk,信頼 3〜4 / 好意 1〜2
+pe_chores,married,家事の分担,間隔6年,自分が多めに引き受ける,0,home,好意 3〜4 / 幸福度 -2〜-1
+pe_chores,married,家事の分担,間隔6年,今のままでいいと言う,0,none,信頼 -3〜-1
+pe_dual_income,married,共働きの相談,一度だけ,二人とも働き続ける,0,talk,信頼 2〜3
+pe_dual_income,married,共働きの相談,一度だけ,相手のやりたいことを応援する,0,talk,好意 2〜4 / 信頼 2〜3
+pe_money,married,お金の使い方,間隔6年,貯金を優先する,0,talk,信頼 1〜3
+pe_money,married,お金の使い方,間隔6年,思い切って買う,20,luxury,幸福度 2〜3 / 好意 0〜2
+pe_money,married,お金の使い方,間隔6年,家計を一緒に見直す,0,talk,信頼 2〜4
+pe_transfer,married,転勤の話,一度だけ 25歳以上 60歳以下,ついて行くつもりだと伝える,0,talk,好意 3〜5 / 信頼 2〜3
+pe_transfer,married,転勤の話,一度だけ 25歳以上 60歳以下,単身赴任を勧める,0,talk,信頼 0〜2 / 好意 -2〜0
+pe_rut,married,倦怠期,一度だけ 7年以上,久しぶりにデートに誘う,2,surprise,好意 4〜6 / 幸福度 1〜2
+pe_rut,married,倦怠期,一度だけ 7年以上,素直に気持ちを話す,0,talk,信頼 3〜5 / 好意 1〜3
+pe_rut,married,倦怠期,一度だけ 7年以上,そのうち元に戻ると思う,0,none,好意 -4〜-2
+pe_shared_hobby,married・dating,二人の新しい趣味,一度だけ 2年以上,一緒に始めてみる,2,home・trip,好意 3〜5 / 幸福度 2〜3
+pe_shared_hobby,married・dating,二人の新しい趣味,一度だけ 2年以上,それぞれの趣味を大切にする,0,talk,信頼 1〜2
+pe_retire_talk,married,老後の話,一度だけ 55歳以上,ゆっくり計画を立てる,0,talk,信頼 3〜4 / 幸福度 1〜2
+pe_retire_talk,married,老後の話,一度だけ 55歳以上,二人で旅行する夢を語る,0,trip,好意 2〜4 / 幸福度 2〜3

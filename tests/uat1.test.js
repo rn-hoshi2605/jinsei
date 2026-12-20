@@ -15,6 +15,7 @@ import { loadSave, toJsonText } from '../src/engine/save.js';
 import { lifeView, sheetView, filterTimeline, timelineGroup } from '../src/ui/views.js';
 import { adultState, act, advance, resolve, NO_RANDOM } from './helpers.js';
 import { jobById } from '../src/data/jobs.js';
+import { qualDef, qualView } from '../src/engine/quals.js';
 import fs from 'node:fs';
 
 /** 高校3年の年末（卒業 → 進路選択） */
@@ -25,53 +26,60 @@ function highSchoolSenior() {
   return advance(s, createRng(1));
 }
 
+// UAT3 015 で変更：「大学を受験する」は区分・学部・学費の負担方法を選ぶ画面（univ_exam）に進み、そこで受験する。
+// 合否の記録・確率の整合・不合格後の選び直しを確かめる内容は変えていない。
 test('001 大学受験: 合格・不合格とも結果（確率・合否）を記録し、不合格なら進路を選び直す', () => {
-  const s0 = highSchoolSenior();
-  assert.equal(s0.pending.type, 'after_high');
-  const opt = s0.pending.options.find((o) => o.id === 'university');
+  const sH = highSchoolSenior();
+  assert.equal(sH.pending.type, 'after_high');
+  const s0 = resolve(sH, 'university', createRng(1));
+  assert.equal(s0.pending.type, 'univ_exam');
+  const opt = s0.pending.options.find((o) => o.id === 'univ_private');
   assert.ok(opt.pct > 0 && opt.pct < 100);
 
   // 出目 = 確率−1 → 合格（抽選は「出目 < 確率」で成功）
-  const pass = resolve(s0, 'university', createScriptedRng([opt.pct - 1]));
+  const pass = resolve(s0, 'univ_private', createScriptedRng([opt.pct - 1]));
   const r1 = pass.lastResult;
   assert.equal(r1.success, true);
   assert.equal(r1.pct, opt.pct, '事前に表示した確率で抽選する');
   assert.equal(r1.roll, opt.pct - 1);
-  assert.equal(r1.title, '大学受験の結果');
+  assert.equal(r1.title, '私立大学受験の結果');
   assert.equal(r1.headline, '合格しました。');
   assert.equal(r1.pctLabel, '合格確率');
   assert.equal(r1.mustShow, true);
   assert.equal(r1.show, true);
   assert.equal(r1.seen, false);
-  assert.equal(pass.player.school.id, 'university');
+  assert.equal(pass.player.school.id, 'univ_private');
 
   // 出目 = 確率 → 不合格。残りの進路で選択をやり直す
-  const fail = resolve(s0, 'university', createScriptedRng([opt.pct]));
+  const fail = resolve(s0, 'univ_private', createScriptedRng([opt.pct]));
   const r2 = fail.lastResult;
   assert.equal(r2.success, false);
   assert.equal(r2.headline, '残念ながら、不合格でした。');
   assert.equal(r2.mustShow, true);
   assert.ok(fail.pending, '不合格後も進路の選択が続く');
-  assert.ok(!fail.pending.options.some((o) => o.id === 'university'), '受験済みの大学は選択肢から外れる');
-  assert.ok(fail.pending.options.some((o) => o.id === 'ronin'));
+  assert.ok(!fail.pending.options.some((o) => o.id === 'univ_private'), '受験済みの大学は選択肢から外れる');
+  assert.ok(fail.pending.options.some((o) => o.id === 'back'), 'ほかの進路を選べる');
 
   // 結果シートには不合格・確率・次に取れる行動が出る
   const html = sheetView({ type: 'result', fromState: true }, fail, { running: true });
-  assert.ok(html.includes('【大学受験の結果】'));
+  assert.ok(html.includes('【私立大学受験の結果】'));
   assert.ok(html.includes('残念ながら、不合格でした。'));
   assert.ok(html.includes(`合格確率：<strong>${opt.pct}％</strong>`));
   assert.ok(html.includes('次に取れる行動'));
-  assert.ok(html.includes('来年もう一度受験する'));
+  assert.ok(html.includes('ほかの進路を選ぶ'));
 
-  // 再選択して働く道へ
-  const after = resolve(fail, 'work', createRng(2));
+  // 大学以外の進路に戻り、働く道へ
+  const back = resolve(fail, 'back', createRng(2));
+  assert.equal(back.pending.type, 'after_high');
+  assert.ok(back.pending.options.some((o) => o.id === 'ronin'));
+  const after = resolve(back, 'work', createRng(2));
   assert.equal(after.pending, null);
   assert.equal(after.player.flags.ronin, false);
 });
 
 test('001 結果は一度だけ抽選し、確認済みの記録は保存・復元しても変わらない', () => {
-  const s0 = highSchoolSenior();
-  const fail = resolve(s0, 'university', createScriptedRng([99]));
+  const s0 = resolve(highSchoolSenior(), 'university', createRng(1));
+  const fail = resolve(s0, 'univ_private', createScriptedRng([99]));
   const restored = loadSave(toJsonText(fail)).state;
   assert.deepEqual(restored.lastResult, fail.lastResult, '再読み込みで抽選し直さない');
   const acked = G.acknowledgeResult(restored, restored.rev, restored.lastResult.id);
@@ -94,10 +102,13 @@ test('001 確率と抽選の整合: 表示した確率どおりに成否が分�
     assert.equal(ok.lastResult.title, '昇進の結果');
     assert.equal(ng.lastResult.pct, item.pct);
   }
-  const q = G.getActions(base).find((a) => a.id === 'bookkeeping_exam');
-  const qr = act(base, 'bookkeeping_exam', {}, createScriptedRng([q.pct]));
+  // UAT3 019 で変更：「簿記の試験を受ける」は「資格に挑戦する」（日商簿記2級を受験）に統合した
+  const q = qualView(base, qualDef('bookkeeping'));
+  const qr = act(base, 'qual', { qualId: 'bookkeeping', mode: 'exam' }, createScriptedRng([q.pct]));
   assert.equal(qr.lastResult.success, false);
-  assert.equal(qr.lastResult.title, '簿記資格の試験の結果');
+  assert.equal(qr.lastResult.pct, q.pct, '表示した確率で抽選する');
+  assert.equal(qr.lastResult.title, '日商簿記2級の試験の結果');
+  assert.equal(act(base, 'qual', { qualId: 'bookkeeping', mode: 'exam' }, createScriptedRng([q.pct - 1])).lastResult.success, true);
   assert.ok(qr.lastResult.hints.length > 0);
   // 1万回の抽選で、成功率が確率に近い
   let wins = 0;
@@ -178,22 +189,24 @@ test('005 国の物価係数を金額に反映する', () => {
   s.country.coef.cost = 0.5;
   assert.equal(G.getActions(s).find((a) => a.id === 'brand').cost, 15);
   assert.equal(travelOptions(s).find((o) => o.id === 'overseas').cost, 25);
-  assert.equal(G.actionOptions(s, 'gym')[0].cost, 5);
+  // UAT3 020 で変更：ジムは趣味（筋トレ）に統合した
+  assert.equal(G.actionOptions(s, 'hobby').find((o) => o.id === 'gym').cost, 5);
 });
 
+// UAT3 020 で変更：ジム・習い事は「新しい趣味を始める」（hobby）に統合した。契約・自動継続・やめる・所持金不足の確認は同じ
 test('005 年間契約: 契約・自動更新・解約・所持金不足での終了', () => {
   let s = adultState({ age: 30, savings: 40 });
   s.year.actionsLeft = 2;
   const before = s.player.stats.health;
-  s = act(s, 'gym', { contractId: 'gym' }, createRng(1));
+  s = act(s, 'hobby', { contractId: 'gym' }, createRng(1));
   assert.equal(s.player.savings, 30);
   assert.equal(s.year.actionsLeft, 1);
   assert.ok(s.player.stats.health > before);
   assert.deepEqual(s.player.contracts.map((c) => c.id), ['gym']);
   assert.equal(s.year.ledger.extras.at(-1).type, 'contract');
   // 契約中は同じ契約を選べない
-  assert.equal(G.actionOptions(s, 'gym')[0].disabled, true);
-  assert.throws(() => act(s, 'gym', { contractId: 'gym' }, createRng(1)));
+  assert.equal(G.actionOptions(s, 'hobby').find((o) => o.id === 'gym').disabled, true);
+  assert.throws(() => act(s, 'hobby', { contractId: 'gym' }, createRng(1)));
   // 翌年の初めに自動更新（1回だけ）
   s.player.savings = 500;
   s.year.ledger.start = 500;
@@ -201,7 +214,7 @@ test('005 年間契約: 契約・自動更新・解約・所持金不足での�
   const y = advance(s, createRng(2));
   assert.equal(y.year.ledger.extras.filter((e) => e.type === 'contract').length, 1);
   assert.equal(y.year.ledger.extras[0].amount, -10);
-  assert.ok(y.lastYearSummary.notes.some((n) => n.includes('ジムの年間契約を更新した')));
+  assert.ok(y.lastYearSummary.notes.some((n) => n.includes('筋トレ（ジム）を続けた')));
   // 解約（行動回数を使わない）
   const left = y.year.actionsLeft;
   const c = G.cancelContract(y, y.rev, 'gym');
@@ -213,14 +226,14 @@ test('005 年間契約: 契約・自動更新・解約・所持金不足での�
   assert.equal(y2.year.ledger.extras.filter((e) => e.type === 'contract').length, 0, '解約後は更新しない');
   // 所持金不足で更新できなければ終了
   let p = adultState({ age: 30, savings: 15 });
-  p = act(p, 'lesson', { contractId: 'lesson_lang' }, createRng(1));
+  p = act(p, 'hobby', { contractId: 'lesson_lang' }, createRng(1));
   assert.equal(p.player.savings, 0);
   p.year.ledger.start = 0;
   p.year.ledger.extras = [];
   const y3 = advance(p, createRng(4));
   if (y3.player.savings < 15) {
     assert.equal((y3.player.contracts || []).length, 0);
-    assert.ok(y3.lastYearSummary.notes.some((n) => n.includes('更新できなかった')));
+    assert.ok(y3.lastYearSummary.notes.some((n) => n.includes('続けられなかった')));
   }
 });
 
@@ -325,7 +338,8 @@ test('既存セーブの互換: v1.0 の保存データを読み込み、新機�
   let s = loadSave(raw).state;
   assert.equal(s.schema, 2);
   // 旧データ: contracts なし・死因は文字列・年表の種類で分類できる
-  assert.ok(lifeView(s, 'money', {}).includes('年間契約'));
+  // UAT3 020 で変更：家計の画面の「年間契約」は「趣味・習い事（年間）」になった
+  assert.ok(lifeView(s, 'money', {}).includes('趣味・習い事（年間）'));
   assert.ok(lifeView(s, 'timeline', {}).includes('すべて'));
   if (s.phase === 'actions' && !s.pending) {
     s.player.savings = 500;
@@ -340,16 +354,19 @@ test('既存セーブの互換: v1.0 の保存データを読み込み、新機�
 });
 
 test('マスタ: 金額・効果は data/ にあり、行動から参照できる', () => {
+  // UAT3 020：趣味のマスタに統合（散歩は無料）
   for (const id of ['gym', 'lesson_lang', 'lesson_music', 'lesson_art', 'lesson_sport', 'lesson_cooking']) {
     assert.ok(CONTRACTS[id].fee > 0 && CONTRACTS[id].effects, id);
   }
+  assert.equal(CONTRACTS.walking.fee, 0);
   assert.deepEqual(TRAVEL_OPTIONS.map((o) => [o.id, o.cost]), [['domestic', 10], ['overseas', 50]]);
   const cost = Object.fromEntries(ACTIONS.filter((a) => a.cost).map((a) => [a.id, a.cost]));
   assert.equal(cost.fine_dining, 3);
   assert.equal(cost.hang_out, 1);
   assert.equal(cost.spend_time, 2);
   assert.equal(cost.checkup, 2);
-  assert.equal(cost.qual_school, 30);
+  // UAT3 019：資格スクールの費用は資格マスタ（data/qualifications.js）の schoolFee に移した
+  assert.equal(qualDef('bookkeeping').schoolFee, 20);
   assert.equal(cost.brand, 30);
   assert.equal(CONTRACTS.gym.fee, 10);
   assert.equal(CONTRACTS.lesson_lang.fee, 15);

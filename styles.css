@@ -194,3 +194,8 @@ summary { cursor: pointer; min-height: 32px; }
 .pre { white-space: pre-line; }
 .link-row { display: flex; align-items: center; gap: 4px; width: 100%; background: none; border: 0; padding: 4px 0; text-align: left; font: inherit; color: inherit; cursor: pointer; min-height: 40px; }
 .link-row .chev { margin-left: auto; color: var(--muted, #777); font-size: 1.2rem; }
+/* UAT3：大学の受験画面・資格・趣味 */
+.opt-card.univ label { display: block; width: 100%; }
+.opt-card.univ select { width: 100%; min-height: 40px; font-size: .9rem; margin-top: 2px; }
+.opt-card .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-card details summary { cursor: pointer; color: var(--muted); }

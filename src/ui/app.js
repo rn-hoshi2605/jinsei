@@ -230,7 +230,7 @@ function existingDesc() {
   return s.phase === 'ended' ? `終わった人生（${s.player.name}・享年${s.death.age}）` : `進行中の人生（${s.player.name}・${s.player.age}歳）`;
 }
 
-const PREVIEW_KINDS = new Set(['promotion', 'qualExam', 'treatment', 'propose', 'quit', 'retire', 'breakup']);
+const PREVIEW_KINDS = new Set(['promotion', 'treatment', 'propose', 'quit', 'retire', 'breakup']);
 const OPTION_KINDS = new Set(['contract', 'travel']);
 const TARGET_KINDS = new Set(['spendTime', 'confess', 'enroll']);
 
@@ -259,11 +259,25 @@ const handlers = {
   'ack-notice'(id) { mutate((s) => G.acknowledgeNotice(s, s.rev, id)); },
   person(id) { ui.sheets.unshift({ type: 'person', id }); render(); },
   'cancel-contract'(id) {
-    dialog('年間契約の解約', ['解約しても、支払い済みの今年の分は戻りません。来年からの支払いがなくなります。行動回数は使いません。'], { okAct: 'cancel-contract-ok', okLabel: '解約する', danger: true, contractId: id });
+    dialog('趣味をやめる', ['やめても、支払い済みの今年の分は戻りません。来年からの支払いがなくなります。行動回数は使いません。'], { okAct: 'cancel-contract-ok', okLabel: 'やめる', danger: true, contractId: id });
   },
   'cancel-contract-ok'() {
     const id = ui.sheets.shift().contractId;
     mutate((s) => G.cancelContract(s, s.rev, id));
+  },
+  'opt-cat'(id) { if (ui.sheets[0]) ui.sheets[0].cat = id; render(); },
+  'qual-cat'(id) { if (ui.sheets[0]) ui.sheets[0].cat = id; render(); },
+  'do-qual'(arg) {
+    ui.sheets.shift();
+    doAction('qual', { optionId: arg });
+  },
+  'resolve-univ'(tier) {
+    const pd = ui.current?.pending;
+    const opt = pd?.options.find((o) => o.id === tier);
+    if (!opt) return;
+    const sel = (ui.univSel && ui.univSel.pid === pd.id && ui.univSel[tier]) || {};
+    const plan = opt.plans.find((x) => x.id === sel.plan && !x.disabled)?.id || opt.defaultPlan;
+    handlers.resolve(`${tier}:${sel.major || opt.defaultMajor}:${plan}`);
   },
   'do-option'(optionId) {
     const top = ui.sheets.shift();
@@ -338,6 +352,9 @@ const handlers = {
     if (!a || !a.enabled) return;
     if (a.kind === 'jobSearch') {
       mutate((s) => G.viewJobs(s, s.rev, rng), () => ui.sheets.unshift({ type: 'jobs' }));
+    } else if (a.kind === 'qual') {
+      ui.sheets.unshift({ type: 'quals' });
+      render();
     } else if (OPTION_KINDS.has(a.kind)) {
       ui.sheets.unshift({ type: 'options', actionId: id });
       render();
@@ -372,7 +389,8 @@ const handlers = {
         const done = yearFinished(before, next);
         const r = next.lastResult;
         // 成功・失敗のある結果は state から必ず表示する（unseenResult）。それ以外は、自動進行中は一言だけ表示
-        if (r && !r.show) {
+        // 画面の切り替えだけの選択（大学の受験画面へ進む・戻る）は結果を出さない
+        if (r && !r.show && !r.nav) {
           if (ui.running && next.phase !== 'ended') ui.notice = r.text;
           else ui.sheets.push({ type: 'result' });
         }
@@ -435,6 +453,15 @@ app.addEventListener('click', (ev) => {
 });
 
 app.addEventListener('change', async (ev) => {
+  // 大学の受験画面：学部・学費の負担方法を選ぶと、確率と金額の表示を更新する
+  const u = ev.target.dataset?.univ;
+  if (u && ui.current?.pending) {
+    const pid = ui.current.pending.id;
+    if (!ui.univSel || ui.univSel.pid !== pid) ui.univSel = { pid };
+    ui.univSel[u] = { ...(ui.univSel[u] || {}), [ev.target.dataset.field]: ev.target.value };
+    render();
+    return;
+  }
   if (ev.target.id !== 'import-file') return;
   const file = ev.target.files?.[0];
   if (!file) return;

@@ -1,5 +1,5 @@
 // G06 家計。金額は万円の整数（円換算）。
-import { SCHOOLS } from '../data/education.js';
+import { SCHOOLS, UNIV_RULES } from '../data/education.js';
 import { incomeCoef, costCoef, partner, scaleIncome, scaleCost } from './state.js';
 import { clamp } from './util.js';
 
@@ -93,6 +93,41 @@ export function tuitionShare(state, schoolId = state.player.school?.id) {
   return Math.round(fee * (1 - support));
 }
 
+/**
+ * 親が出せる大学の学費（年・万円）。世帯年収と家族の状況（学齢のきょうだい）から決まり、上限がある。
+ * 本人が30歳以上・親がいないときは 0。数値は data/education.js の UNIV_RULES。
+ */
+export function parentCapacity(state) {
+  const R = UNIV_RULES;
+  if (state.player.age >= R.parentMaxAge) return 0;
+  const parents = state.family.filter((f) => (f.relation === 'father' || f.relation === 'mother') && f.alive);
+  if (!parents.length) return 0;
+  const sibs = state.family.filter((f) => f.relation === 'sibling' && f.alive && f.age <= 22).length;
+  const spare = Math.max(0, householdIncome(state) - scaleIncome(state, R.parentBaseNeed));
+  return Math.floor((spare * R.parentShare) / (1 + R.siblingWeight * sibs));
+}
+
+/**
+ * 年間学費 fee の負担の内訳 { parent, own, loan, exempt }。own は本人の負担（loan は own のうち奨学金で借りる分）。
+ * 親の負担は parentCapacity を超えない（足りない分は本人の負担になる）。
+ */
+export function planShares(state, fee, plan) {
+  const cap = parentCapacity(state);
+  if (!plan || !fee) return { parent: 0, own: fee || 0, loan: 0, exempt: false };
+  if (plan.exempt) return { parent: 0, own: 0, loan: 0, exempt: true };
+  const want = plan.id === 'parent' ? fee : plan.id === 'half' ? Math.ceil(fee / 2) : plan.id === 'self' ? 0 : fee;
+  const parent = Math.min(cap, want);
+  const own = fee - parent;
+  const loan = plan.id === 'loan' || plan.id === 'scholar' ? own : 0;
+  const short = plan.id === 'parent' || plan.id === 'half' ? Math.max(0, want - parent) : 0;
+  return { parent, own, loan, exempt: false, short };
+}
+
+/** 奨学金（貸与）の残高 */
+export const loanBalance = (state) => state.player.loan?.balance || 0;
+/** 純資産＝貯金−奨学金の残高 */
+export const netWorth = (state) => state.player.savings - loanBalance(state);
+
 /** 行動などで支払った（受け取った）金額をその場で反映し、臨時収支として記録する */
 export function applyExtra(state, label, amount, type = 'once') {
   if (!amount) return;
@@ -109,8 +144,45 @@ export function settleYear(state) {
   // 学費は「その年に通った学校」の分を払う（年末に卒業した学校の最終学年も含む。年末に入学した学校は翌年から）。
   // yearSchoolId は game.js の advanceYear が年末の処理の前に記録する。旧データ（記録なし）は在学中の学校。
   const schoolId = state.yearSchoolId !== undefined ? state.yearSchoolId : p.school?.id;
-  const tuition = tuitionShare(state, schoolId);
-  if (tuition) applyExtra(state, `学費（${SCHOOLS[schoolId].label}・本人負担）`, -tuition, 'school');
+  const plan = state.yearSchoolId !== undefined ? state.yearSchoolPlan : p.school?.plan;
+  const notes = [];
+  let parentPaid = 0;
+  if (schoolId && plan && SCHOOLS[schoolId]) {
+    // 大学（UAT3 015）：選んだ負担方法で払う。親の負担は貯金から引かない。奨学金は借入と学費の支払いを分けて記録する
+    const fee = scaleCost(state, SCHOOLS[schoolId].tuition);
+    const sh = planShares(state, fee, plan);
+    const label = SCHOOLS[schoolId].label;
+    parentPaid = sh.parent;
+    if (sh.exempt) notes.push(`学費（${label}）は特待生のため免除された。`);
+    if (sh.loan) {
+      applyExtra(state, `奨学金（貸与）の借入`, sh.loan, 'loan_in');
+      p.loan = { balance: (p.loan?.balance || 0) + sh.loan, borrowed: (p.loan?.borrowed || 0) + sh.loan, repay: 0, repaid: p.loan?.repaid || 0 };
+    }
+    // 卒業（在学の終了）した年：返還額を決めて知らせる
+    if (!p.school && p.loan?.balance > 0 && !p.loan.repay) {
+      p.loan.repay = Math.max(1, Math.ceil(p.loan.borrowed / UNIV_RULES.repayYears));
+      notes.push(`奨学金の残高は${p.loan.balance}万円。来年から毎年${p.loan.repay}万円ずつ返す（収入が少ない年は猶予）。`);
+    }
+    if (sh.own) applyExtra(state, `学費（${label}・本人負担）`, -sh.own, 'school');
+    if (sh.short) notes.push(`親が出せる学費が減ったため、${label}の学費のうち${sh.short}万円を本人が負担した。`);
+    p.parentPaid = (p.parentPaid || 0) + sh.parent;
+  } else {
+    const tuition = tuitionShare(state, schoolId);
+    if (tuition) applyExtra(state, `学費（${SCHOOLS[schoolId].label}・本人負担）`, -tuition, 'school');
+  }
+  // 奨学金の返還：在学していない年に、決まった額を返す。年収が少ない年は猶予（返還を先に延ばす）
+  if (!schoolId && p.loan?.balance > 0) {
+    if (!p.loan.repay) p.loan.repay = Math.max(1, Math.ceil(p.loan.borrowed / UNIV_RULES.repayYears));
+    if (annualIncome(state).amount < scaleIncome(state, UNIV_RULES.deferIncome)) {
+      notes.push(`収入が少ないため、奨学金の返還を猶予した（残高${p.loan.balance}万円）。`);
+    } else {
+      const amt = Math.min(p.loan.balance, p.loan.repay);
+      applyExtra(state, '奨学金の返還', -amt, 'loan_repay');
+      p.loan.balance -= amt;
+      p.loan.repaid = (p.loan.repaid || 0) + amt;
+      if (!p.loan.balance) notes.push('奨学金をすべて返し終えた。');
+    }
+  }
   const inc = annualIncome(state);
   const tax = inc.support ? 0 : taxFor(inc.amount);
   const living = livingCost(state);
@@ -123,6 +195,9 @@ export function settleYear(state) {
     living: living.amount,
     livingNote: living.note,
     extras: state.year.ledger.extras.map((e) => ({ ...e })),
+    ...(parentPaid ? { parentPaid } : {}),
+    ...(p.loan?.balance ? { loanBalance: p.loan.balance } : {}),
+    ...(notes.length ? { notes } : {}),
   };
   p.savings += inc.amount - tax - living.amount;
   ledger.end = p.savings;

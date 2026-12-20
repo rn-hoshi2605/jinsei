@@ -29,8 +29,8 @@ export const ACTIONS = [
   // 成人
   { id: 'job_search', kind: 'jobSearch', label: '求人を見る', desc: '見るだけなら行動回数は減らない。応募で1回使う', when: { minAge: 15, notStudentUnder: 18 } },
   { id: 'self_study', label: '自分で勉強する', desc: '仕事や将来に役立つ勉強をする', when: { minAge: 18, student: false }, tag: 'study', effects: { int: [2, 4], happy: [-1, 0], examPrep: [2, 4] } },
-  { id: 'bookkeeping_exam', kind: 'qualExam', qual: 'bookkeeping', label: '簿記の試験を受ける', desc: '合格すると経理の求人に応募できる', when: { minAge: 16, lacksQual: 'bookkeeping' }, cost: 1 },
-  { id: 'qual_school', label: '資格スクールに通う', desc: '講座で試験対策をする。今年と来年の資格試験の合格確率が上がる', when: { minAge: 16, lacksQual: 'bookkeeping' }, tag: 'study', cost: 30, effects: { int: [1, 2], happy: [-1, 0], qualBonus: 20 }, note: '資格試験の合格確率 ＋20％（今年と来年）' },
+  // UAT3 019：v1.0 の「簿記の試験を受ける」「資格スクールに通う」は「資格に挑戦する」に統合した（資格マスタは data/qualifications.js）
+  { id: 'qual', kind: 'qual', label: '資格に挑戦する', desc: '語学・会計・IT・金融・法律などの資格を、独学・スクールで学ぶか受験する', when: { minAge: 15 } },
   { id: 'enroll', kind: 'enroll', label: '学校に入り直す', desc: '大学・看護学校・専門課程を受験する。入学すると今の仕事は辞める', when: { minAge: 18, maxAge: 60, student: false } },
   { id: 'work_hard', label: '仕事に打ち込む', desc: '成果を出して評価を上げる', when: { employed: true, onLeave: false }, tag: 'work', effects: { performance: [8, 12], health: [-3, -1], happy: [-2, 0] }, note: '昇進の成功確率が上がる' },
   { id: 'promotion', kind: 'promotion', label: '昇進に挑戦する', desc: '昇進の面談・試験を受ける', when: { employed: true, onLeave: false } },
@@ -45,12 +45,11 @@ export const ACTIONS = [
   { id: 'breakup', kind: 'breakup', label: '関係を終わらせる', desc: '別れる・離婚する', when: { relationship: 'any' } },
   { id: 'hang_out', label: '友人と飲み会に行く', desc: '友人と食事や会話を楽しむ', when: { minAge: 18 }, tag: 'social', cost: 1, effects: { soc: [2, 4], happy: [2, 4] } },
   { id: 'fine_dining', label: '高級レストランで食事する', desc: '特別な日に、少し贅沢な食事をする', when: { minAge: 18 }, tag: 'rest', cost: 3, effects: { happy: [3, 5] } },
-  { id: 'hobby', label: '趣味を楽しむ', desc: '好きなことに時間を使う', when: { minAge: 18 }, tag: 'rest', cost: 5, effects: { happy: [3, 5] } },
+  // UAT3 020：趣味は年間契約（data/contracts.js）。ジム（筋トレ）・習い事もここに統合した。始めるときだけ行動回数を1回使う
+  { id: 'hobby', kind: 'contract', contracts: 'hobbies', label: '新しい趣味を始める', desc: '読書・ランニング・ピアノ・ゴルフ・海外旅行など。毎年自動で続き、家計の画面からいつでもやめられる', when: { minAge: 18 } },
   { id: 'travel', kind: 'travel', label: '旅行に行く', desc: '国内旅行か海外旅行を選ぶ。行き先は抽選', when: { minAge: 18 } },
   { id: 'brand', label: 'ブランド品を買う', desc: '憧れの品を手に入れる。満足感は大きいが高価', when: { minAge: 18 }, tag: 'rest', cost: 30, effects: { happy: [4, 6], soc: [0, 1] } },
   { id: 'volunteer', label: '地域の活動に参加する', desc: '地域の人と関わる', when: { minAge: 18 }, tag: 'social', effects: { soc: [2, 3], happy: [1, 3] } },
-  { id: 'gym', kind: 'contract', contracts: ['gym'], label: 'ジムを契約する（年間）', desc: '毎年更新。健康と運動能力が上がる。家計の画面でいつでも解約できる', when: { minAge: 18 } },
-  { id: 'lesson', kind: 'contract', contracts: 'lessons', label: '習い事を始める（年間）', desc: '語学・音楽・絵画・スポーツ・料理から選ぶ。毎年更新、いつでも解約できる', when: { minAge: 18 } },
   { id: 'checkup', label: '健康診断に行く', desc: '体の調子を確認し、生活を見直す', when: { minAge: 18 }, tag: 'health', cost: 2, effects: { health: [3, 3] } },
   { id: 'treatment', kind: 'treatment', label: '治療を受ける', desc: '病院で治療を受ける', when: { ill: true }, cost: 10 },
 ];
