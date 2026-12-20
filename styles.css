@@ -181,3 +181,16 @@ summary { cursor: pointer; min-height: 32px; }
 .hist td.l, .hist th.l { text-align: left; }
 .card.important { border-width: 2px; }
 .opt-card .money { align-self: stretch; }
+
+/* UAT2：所属・恋愛の表示、節目の通知、人物の詳細 */
+.hud-prof { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 8px 0; font-size: .9rem; }
+.hud-prof > div { min-width: 0; }
+.hud-prof dt { font-size: .75rem; color: var(--muted, #777); }
+.hud-prof dd { margin: 0; overflow-wrap: anywhere; }
+.rel-line { margin: 8px 0; }
+.kid-head { margin: 12px 0 6px; font-size: 1rem; }
+.milestone .v-title { font-weight: 700; font-size: 1.05rem; margin: 0 0 6px; }
+.ms-lines li { padding: 2px 0; }
+.pre { white-space: pre-line; }
+.link-row { display: flex; align-items: center; gap: 4px; width: 100%; background: none; border: 0; padding: 4px 0; text-align: left; font: inherit; color: inherit; cursor: pointer; min-height: 40px; }
+.link-row .chev { margin-left: auto; color: var(--muted, #777); font-size: 1.2rem; }

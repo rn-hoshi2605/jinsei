@@ -19,11 +19,15 @@ import {
 } from './career.js';
 import {
   examChance, enrollSchool, graduate, adultCourseOptions, highSchoolOptions, afterHighOptions, qualExamChance,
+  enrollInfo, graduationInfo, afterGradOptions, pickSchoolLife,
 } from './school.js';
 import {
   createPerson, addAcquaintance, spendTime, confessCheck, confessChance, proposeCheck, proposeChance,
-  startDating, marry, endRelationship, yearlyRelationshipDrift,
+  startDating, engage, marry, endRelationship, yearlyRelationshipDrift, yearlyFriendship,
 } from './romance.js';
+import { pickRelationEvent, resolveRelation, relationshipLines, encounterCandidates, SEEK_ENCOUNTERS } from './relations.js';
+import { offersKids, kidOffer, kidById, kidEffects, drawKidOffer } from './childhood.js';
+import { addNotice } from './state.js';
 import {
   applyEffects, pickRandomEvent, eventContext, fillText, eventOptions, resolveEventChoice, eventById,
 } from './effects.js';
@@ -33,6 +37,7 @@ import { contractOptions, startContract, endContract, renewContracts, hasContrac
 import { travelOptions, drawDestination, travelEpisode } from './travel.js';
 import { RESULT_DEFS } from '../data/results.js';
 import { JOBS } from '../data/jobs.js';
+import { ROMANCE } from '../data/relationships.js';
 
 export class GameError extends Error {
   constructor(code, message) {
@@ -73,8 +78,20 @@ function commit(s) {
 export function getActions(state) {
   if (state.phase !== 'actions') return [];
   const p = state.player;
+  // 0〜2歳は自動で過ごす（任意の行動なし）
+  if (p.age < INFANT_AUTO_AGE) return [];
   const out = [];
+  const kidsMode = offersKids(state);
+  if (kidsMode) {
+    for (const id of kidOffer(state)) {
+      const k = kidById(id);
+      if (!k) continue;
+      const enabled = state.year.actionsLeft > 0;
+      out.push({ id, kind: 'kid', label: k.label, desc: k.category, note: null, confirm: null, cost: 0, effects: kidEffects(k), enabled, reason: enabled ? null : 'この年の行動回数を使い切った' });
+    }
+  }
   for (const def of ACTIONS) {
+    if (kidsMode && def.childReplace) continue;
     if (!checkWhen(state, def.when)) continue;
     const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, confirm: def.confirm || null, cost: def.cost ? scaleCost(state, def.cost) : 0, effects: def.effects || null, enabled: true, reason: null };
     if (def.kind === 'contract' || def.kind === 'travel') {
@@ -161,6 +178,18 @@ export function acknowledgeResult(state, rev, resultId) {
   return commit(s);
 }
 
+/** 0〜2歳は任意の行動なし（自動進行） */
+export const INFANT_AUTO_AGE = 3;
+
+/** 節目の通知を確認した */
+export function acknowledgeNotice(state, rev, noticeId) {
+  const s = begin(state, rev);
+  const list = s.notices || [];
+  if (!list.some((n) => n.id === noticeId)) throw new GameError('stale', 'この通知はすでに確認済みです。');
+  s.notices = list.filter((n) => n.id !== noticeId);
+  return commit(s);
+}
+
 export function treatmentChance(state) {
   const h = state.player.stats.health;
   const factors = [{ label: '基本', value: 45 }, { label: `健康（${h}）`, value: Math.round(h * 0.4) }];
@@ -203,6 +232,7 @@ export function performAction(state, rev, actionId, params = {}, rng) {
   const s = begin(state, rev);
   if (s.phase !== 'actions') throw new GameError('phase', '今は行動できません。');
   if (s.pending) throw new GameError('pending', '先に選択を終えてください。');
+  if (actionId.startsWith('kid:')) return performKid(s, actionId, rng);
   const def = actionById(actionId);
   const item = getActions(s).find((a) => a.id === actionId);
   if (!def || !item) throw new GameError('unavailable', 'この行動は今は選べません。');
@@ -313,7 +343,8 @@ export function performAction(state, rev, actionId, params = {}, rng) {
           addTimeline(s, 'quit', `進学のため${p.job.title}を退職した。`);
           endCurrentJob(s, '進学のため退職');
         }
-        enrollSchool(s, opt.id);
+        enrollSchool(s, opt.id, '入学した', { rng });
+        res.enroll = enrollInfo(s, { passed: true });
         res.text = `${label}に合格し、入学した。`;
       } else {
         addTimeline(s, 'exam_fail', `${label}を受験したが、不合格だった。`);
@@ -351,10 +382,11 @@ export function performAction(state, rev, actionId, params = {}, rng) {
     }
     case 'meet': {
       pay();
-      const person = createPerson(s, rng);
+      const encs = encounterCandidates(s, SEEK_ENCOUNTERS);
+      const enc = encs.length ? rng.weighted(encs, (e) => e.weight) : null;
+      const person = createPerson(s, rng, { encounterId: enc?.id || null });
       addAcquaintance(s, person);
-      addTimeline(s, 'meet', `${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`, { personId: person.id });
-      res.text = `${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`;
+      res.text = `${enc ? `${enc.label}で` : ''}${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`;
       p.stats.soc = clampStat(p.stats.soc + rangeRoll([0, 2], rng));
       break;
     }
@@ -393,9 +425,9 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       res.key = 'propose';
       res.label = pt.name;
       if (roll(ch.pct)) {
-        marry(s, pt);
+        engage(s, pt);
         p.stats.happy = clampStat(p.stats.happy + 8);
-        res.text = `${pt.name}はプロポーズを受け入れた。結婚した。`;
+        res.text = `${pt.name}はプロポーズを受け入れた。婚約し、来年の年末に結婚する。`;
       } else {
         pt.affection = clampStat(pt.affection - 8);
         pt.trust = clampStat(pt.trust - 5);
@@ -433,6 +465,24 @@ export function performAction(state, rev, actionId, params = {}, rng) {
   s.year.actionLog.push(actionId);
   res.show = true;
   finishResult(s, res, before);
+  return commit(s);
+}
+
+/** 子どもの遊びを選ぶ（3〜14歳） */
+function performKid(s, actionId, rng) {
+  const item = getActions(s).find((a) => a.id === actionId);
+  if (!item) throw new GameError('unavailable', 'この遊びは今年の候補にありません。');
+  if (!item.enabled) throw new GameError('disabled', item.reason);
+  const p = s.player;
+  const before = snapshot(s);
+  s.year.kidOffer = kidOffer(s);
+  const k = kidById(actionId);
+  const notes = applyEffects(s, kidEffects(k), rng, { label: k.label });
+  p.kidHistory = [...(p.kidHistory || []), { age: p.age, id: actionId }].slice(-8);
+  addTimeline(s, 'play', `「${k.label}」をして過ごした。`);
+  s.year.actionsLeft -= 1;
+  s.year.actionLog.push(actionId);
+  finishResult(s, { title: `${p.age}歳のあなた`, text: `今年は「${k.label}」をして過ごした。`, success: null, pct: null, roll: null, notes, show: true }, before);
   return commit(s);
 }
 
@@ -497,11 +547,25 @@ export function advanceYear(state, rev, rng, opts = {}) {
   s.yearImportant = [];
   s.yearEventIds = [];
   s.endQueue = [];
-  if (s.player.school || s.player.age === 5 || s.player.flags.ronin) s.endQueue.push({ type: 'school' });
+  // その年に通った学校（学費の計算用。年末に卒業しても最終学年の分を払う）
+  s.yearSchoolId = s.player.school?.id ?? null;
+  // 学校生活の出来事（通常イベント：止めずに表示・記録）
   if (!opts.forceNoEvent) {
-    const scene=opts.routine&&rng.chance(SCENE_CHANCE)?chooseScene(s,rng):null;
+    const life = pickSchoolLife(s, rng);
+    if (life) {
+      s.seenLife = [...(s.seenLife || []), life.id];
+      applyEffects(s, life.effects, rng, { label: '学校生活' });
+      addTimeline(s, 'school_life', life.text);
+    }
+  }
+  if (s.player.school || s.player.age === 5 || s.player.flags.ronin) s.endQueue.push({ type: 'school' });
+  // その年の選択（年に1回まで）：人間関係の出来事 → 場面イベント → ランダムイベントの順に1つ
+  if (!opts.forceNoEvent) {
+    const rel = pickRelationEvent(s, rng);
+    if (rel) s.endQueue.push({ type: 'relation', data: rel });
+    const scene=!rel&&opts.routine&&rng.chance(SCENE_CHANCE)?chooseScene(s,rng):null;
     if(scene)s.endQueue.push({type:'scene',scene});
-    const ev = !scene&&pickRandomEvent(s, rng);
+    const ev = !rel&&!scene&&pickRandomEvent(s, rng);
     if (ev) s.endQueue.push({ type: 'event', id: ev.id });
   }
   s.endQueue.push({ type: 'settle' });
@@ -515,6 +579,7 @@ function processQueue(s, rng, opts) {
     const item = s.endQueue.shift();
     if (item.type === 'school') handleSchool(s, rng);
     else if(item.type==='scene') makePending(s,item.scene);
+    else if (item.type === 'relation') makePending(s, item.data);
     else if (item.type === 'event') handleEvent(s, item, rng);
     else if (item.type === 'settle') settle(s, rng, opts);
   }
@@ -529,10 +594,20 @@ function fullTimeJob(p) {
   return !!p.job && p.job.jobId !== 'part_time';
 }
 
-function handleSchool(s) {
+// 卒業して進路を選ぶ（卒業の案内と進路の選択を1つの画面にまとめる）
+function gradPending(s, type, g, pathLabel, options) {
+  const info = graduationInfo(s, g.id, g.startAge);
+  makePending(s, {
+    source: 'mandatory', type, title: info.title, milestone: true,
+    text: `${info.lines.join('\n')}\n${pathLabel}を選択してください。`,
+    options, ctx: { tried: [], gradId: g.id },
+  });
+}
+
+function handleSchool(s, rng) {
   const p = s.player;
   if (!p.school && p.age === 5) {
-    enrollSchool(s, 'elementary');
+    enrollSchool(s, 'elementary', '入学した', { notice: true });
     s.yearNotes.push('来年から小学校に通う。');
     return;
   }
@@ -540,15 +615,24 @@ function handleSchool(s) {
     p.school.yearsDone += 1;
     const def = SCHOOLS[p.school.id];
     if (p.school.yearsDone < def.years) return;
+    const thenWork = p.school.graduateThenWork;
     const g = graduate(s);
     s.yearNotes.push(g.text);
     if (g.id === 'elementary') {
+      const info = graduationInfo(s, g.id, g.startAge, ['来年から中学校に通います（中学校1年生）。']);
       enrollSchool(s, 'middle');
+      addNotice(s, { kind: 'grad', title: info.title, lines: info.lines, button: '中学校生活を始める' });
       s.yearNotes.push('来年から中学校に通う。');
-    } else if (g.id === 'middle' && !fullTimeJob(p)) {
-      makePending(s, { source: 'mandatory', type: 'exam_high', title: '中学卒業後の進路', text: '中学校を卒業する。次の進路を選ぶ。', options: highSchoolOptions(s, []), ctx: { tried: [] } });
-    } else if ((g.id === 'high' || g.id === 'high_easy') && !fullTimeJob(p)) {
-      makePending(s, { source: 'mandatory', type: 'after_high', title: '高校卒業後の進路', text: '高校を卒業する。次の進路を選ぶ。', options: afterHighOptions(s, []), ctx: { tried: [] } });
+    } else if (fullTimeJob(p)) {
+      const info = graduationInfo(s, g.id, g.startAge, [`来年から内定先（${p.job.title}）で働きます。`]);
+      addNotice(s, { kind: 'grad', title: info.title, lines: info.lines, button: '社会人生活を始める' });
+      if (thenWork) addTimeline(s, 'path_job', `卒業後、${p.job.title}として働くことになった。`);
+    } else if (g.id === 'middle') {
+      gradPending(s, 'exam_high', g, '中学卒業後の進路', highSchoolOptions(s, []));
+    } else if (g.id === 'high' || g.id === 'high_easy') {
+      gradPending(s, 'after_high', g, '高校卒業後の進路', afterHighOptions(s, []));
+    } else {
+      gradPending(s, 'after_grad', g, '今後の進路', afterGradOptions(s, [], g.id));
     }
     return;
   }
@@ -605,6 +689,16 @@ function settle(s, rng, opts) {
   }
 
   yearlyRelationshipDrift(s);
+  for (const n of yearlyFriendship(s)) s.yearNotes.push(n);
+  if (!opts.forceNoEvent) for (const n of relationshipLines(s, rng)) s.yearNotes.push(n);
+  // 婚約した翌年の年末に結婚する（重要なお知らせ）
+  const fiance = partner(s);
+  if (fiance && fiance.status === 'engaged' && p.age - fiance.engagedAge >= ROMANCE.engagementYears && fiance.alive !== false) {
+    marry(s, fiance);
+    p.stats.happy = clampStat(p.stats.happy + 5);
+    s.yearNotes.push(`${fiance.name}と結婚した。`);
+    (s.yearImportant ||= []).push(`${fiance.name}と結婚しました（${p.age}歳）。`);
+  }
   updateFamily(s, rng, opts);
   updatePeople(s, rng, opts);
 
@@ -629,7 +723,10 @@ function settle(s, rng, opts) {
   s.lastYearSummary = summary;
   s.yearNotes = [];
   s.yearImportant = [];
+  p.lastKidOffer = s.year?.kidOffer || null;
   s.year = newYear(s);
+  const offer = drawKidOffer(s, rng);
+  if (offer) s.year.kidOffer = offer;
   const renew = renewContracts(s, rng);
   if (renew.length) summary.notes = [...summary.notes, ...renew];
   s.phase = 'actions';
@@ -696,12 +793,12 @@ function updatePeople(s, rng, opts) {
     if (x.age >= 65 && x.income > 0 && x.jobTitle !== '引退') {
       x.income = Math.round(x.income * 0.45);
       x.jobTitle = '引退';
-      if (x.status === 'dating' || x.status === 'married') {
+      if (['dating', 'engaged', 'married'].includes(x.status)) {
         addTimeline(s, 'partner_retire', `${x.name}が仕事を引退した。`, { personId: x.id });
         s.yearNotes.push(`${x.name}が仕事を引退した。`);
       }
     }
-    const active = x.status === 'dating' || x.status === 'married';
+    const active = ['dating', 'engaged', 'married'].includes(x.status);
     if (active && !opts.forceSurvive && rng.next() < deathProbability(x.age, otherHealth(x.age))) {
       x.alive = false;
       x.status = 'widowed';
@@ -748,8 +845,10 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
       }
       break;
     }
+    case 'relation': res.text = resolveRelation(s, pd, optionId, rng); break;
     case 'exam_high':
     case 'after_high':
+    case 'after_grad':
     case 'exam_retry': {
       const tried = [...pd.ctx.tried];
       if (SCHOOLS[optionId] && r) {
@@ -758,19 +857,28 @@ export function resolvePending(state, rev, pendingId, optionId, rng, opts = {}) 
         res.label = optionId === 'high' ? '第一志望の高校' : label;
         if (r.success) {
           addTimeline(s, 'exam_pass', `${optionId === 'high' ? '第一志望の高校' : label}に合格した。`);
-          enrollSchool(s, optionId);
+          enrollSchool(s, optionId, '入学した', { rng });
+          res.enroll = enrollInfo(s, { passed: true });
           res.text = `${optionId === 'high' ? '第一志望の高校' : label}に合格した。`;
         } else {
           tried.push(optionId);
           addTimeline(s, 'exam_fail', `${optionId === 'high' ? '第一志望の高校' : label}は不合格だった。`);
           res.text = `${optionId === 'high' ? '第一志望の高校' : label}は不合格だった。ほかの進路を選ぶ。`;
-          const options = pd.type === 'exam_high' ? highSchoolOptions(s, tried) : afterHighOptions(s, tried);
+          const options = pd.type === 'exam_high' ? highSchoolOptions(s, tried) : pd.type === 'after_grad' ? afterGradOptions(s, tried, pd.ctx.gradId) : afterHighOptions(s, tried);
           makePending(s, { ...pd, id: undefined, options, ctx: { ...pd.ctx, tried } });
           s.pending.id = nextId(s, 'pd');
         }
       } else if (optionId === 'correspondence') {
-        enrollSchool(s, 'high_easy', '入学した（通信制）');
+        enrollSchool(s, 'high_easy', '入学した', { note: '通信制', notice: true });
         res.text = '通信制の高校に入学した。';
+      } else if (optionId === 'job_hunt') {
+        p.lifeStatus = '求職中';
+        addTimeline(s, 'path_work', '卒業後は就職活動をすることにした。');
+        res.text = '就職活動をすることにした。「求人を見る」から応募できる。';
+      } else if (optionId === 'free') {
+        p.lifeStatus = '定職なし';
+        addTimeline(s, 'path_free', '卒業後は、しばらく自由に過ごすことにした。');
+        res.text = 'しばらく自由に過ごすことにした。あとから求人に応募することもできる。';
       } else if (optionId === 'ronin') {
         p.flags.ronin = true;
         addTimeline(s, 'ronin', '進学をあきらめず、翌年もう一度受験することにした。');

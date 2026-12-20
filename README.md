@@ -35,6 +35,7 @@ npm run serve
 ```bash
 npm test           # 受け入れ条件 T01〜T10、規則、v1.1 の追加分の単体テスト
 npm run test:e2e   # 画面の受け入れテスト（Playwright と Chromium が必要）
+node tools/simulate.mjs 1000   # 1,000人生のバランス確認（平均寿命・進学率・結婚率など。docs/V11_UAT2.md 参照）
 ```
 
 結果と未確認事項は [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)（v1.0）と [docs/V11_DEV.md](docs/V11_DEV.md)（v1.1）にある。URL に `?seed=123` を付けると、乱数を固定して遊べる（テスト用）。

@@ -76,7 +76,7 @@ export const EVENTS = [
   {
     id: 'partner_proposes', title: '{partner}からプロポーズされた', text: '{partner}から「結婚してほしい」と言われた。', when: { relationship: 'dating', partnerProposes: true }, weight: 25,
     choices: [
-      { id: 'yes', label: '受ける', effects: { marry: true, happy: [5, 8] }, text: '申し出を受け、結婚した。' },
+      { id: 'yes', label: '受ける', effects: { marry: true, happy: [5, 8] }, text: '申し出を受け、婚約した。来年の年末に結婚する。' },
       { id: 'no', label: '断る', effects: { partnerAffection: -8, happy: [-2, 0] }, text: '今は結婚しないと伝えた。交際は続いている。' },
     ],
   },

@@ -207,7 +207,8 @@ export function birthProfile(state) {
 /** 年初の状態 */
 export function newYear(state) {
   const age = state.player.age;
-  const max = 1;
+  // 0〜2歳は自動で過ごす（任意の行動なし）。3歳からは年1回
+  const max = age < 3 ? 0 : 1;
   return {
     actionsMax: max,
     actionsLeft: max,

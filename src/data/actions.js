@@ -6,24 +6,25 @@
 // cost: 単発の費用（万円・日本基準のゲーム用暫定値。物価係数を掛ける）
 // contracts: 年間契約の行動（data/contracts.js の ID）。travel の選択肢は data/travel.js。
 // IDは保存データ（年表など）から参照されるので変更しない。
+// childReplace: 3〜14歳は、年ごとに抽選する遊びの候補（engine/childhood.js）に置き換えて出さない。
 
 export const ACTIONS = [
   // 0〜5歳
-  { id: 'picture_books', label: '絵本を読んでもらう', desc: '言葉や物語にふれる', when: { maxAge: 5 }, tag: 'study', effects: { int: [3, 5], happy: [1, 2] } },
-  { id: 'play_outside', label: '外で遊ぶ', desc: '体を動かして遊ぶ', when: { maxAge: 5 }, tag: 'sport', effects: { sport: [3, 5], happy: [1, 3] } },
-  { id: 'family_play', label: '家族と遊ぶ', desc: '家族とゆっくり過ごす', when: { maxAge: 5 }, tag: 'social', effects: { happy: [3, 5], soc: [1, 2] } },
-  { id: 'park_friends', label: '公園で友だちと遊ぶ', desc: '同じ年ごろの子と遊ぶ', when: { minAge: 3, maxAge: 5 }, tag: 'social', effects: { soc: [3, 5], happy: [1, 3] } },
-  {id:'drawing',label:'絵を描く',desc:'色や形の表現を学ぶ',when:{minAge:4},effects:{art:[3,5]}},
+  { id: 'picture_books', childReplace: true, label: '絵本を読んでもらう', desc: '言葉や物語にふれる', when: { maxAge: 5 }, tag: 'study', effects: { int: [3, 5], happy: [1, 2] } },
+  { id: 'play_outside', childReplace: true, label: '外で遊ぶ', desc: '体を動かして遊ぶ', when: { maxAge: 5 }, tag: 'sport', effects: { sport: [3, 5], happy: [1, 3] } },
+  { id: 'family_play', childReplace: true, label: '家族と遊ぶ', desc: '家族とゆっくり過ごす', when: { maxAge: 5 }, tag: 'social', effects: { happy: [3, 5], soc: [1, 2] } },
+  { id: 'park_friends', childReplace: true, label: '公園で友だちと遊ぶ', desc: '同じ年ごろの子と遊ぶ', when: { minAge: 3, maxAge: 5 }, tag: 'social', effects: { soc: [3, 5], happy: [1, 3] } },
+  {id:'drawing', childReplace: true,label:'絵を描く',desc:'色や形の表現を学ぶ',when:{minAge:4},effects:{art:[3,5]}},
 
   // 学齢期以降
   { id: 'study', label: '勉強する', desc: '授業の復習や課題に取り組む', when: { minAge: 6, student: true }, tag: 'study', effects: { int: [3, 6], happy: [-2, 0] } },
-  { id: 'reading', label: '読書する', desc: '本を読んで知識を広げる', when: { minAge: 6 }, tag: 'study', effects: { int: [2, 3], happy: [1, 2] } },
-  { id: 'play_friends', label: '友人と遊ぶ', desc: '友だちと過ごす', when: { minAge: 6, maxAge: 17 }, tag: 'social', effects: { soc: [3, 5], happy: [2, 4] } },
-  { id: 'sports', label: '運動する', desc: '運動能力を磨く', when: { minAge: 6 }, tag: 'sport', effects: { sport: [3, 5], happy: [0, 2] } },
+  { id: 'reading', childReplace: true, label: '読書する', desc: '本を読んで知識を広げる', when: { minAge: 6 }, tag: 'study', effects: { int: [2, 3], happy: [1, 2] } },
+  { id: 'play_friends', childReplace: true, label: '友人と遊ぶ', desc: '友だちと過ごす', when: { minAge: 6, maxAge: 17 }, tag: 'social', effects: { soc: [3, 5], happy: [2, 4] } },
+  { id: 'sports', childReplace: true, label: '運動する', desc: '運動能力を磨く', when: { minAge: 6 }, tag: 'sport', effects: { sport: [3, 5], happy: [0, 2] } },
   { id: 'career_talk', label: '進路相談をする', desc: '先生や家族と将来について話す', when: { minAge: 12, maxAge: 17, student: true }, tag: 'exam', effects: { examPrep: [3, 4], int: [0, 1] }, note: '次の受験の成功確率が少し上がる' },
   { id: 'exam_prep', label: '受験勉強をする', desc: '入学試験に向けて集中して勉強する', when: { examYear: true }, tag: 'exam', effects: { examPrep: [5, 8], int: [1, 3], happy: [-3, -1] }, note: '次の受験の成功確率が上がる' },
   { id: 'teen_job', label: 'アルバイトをする', desc: '放課後や休日に働く', when: { minAge: 16, maxAge: 17, student: true }, tag: 'work', income: 30, effects: { soc: [1, 2], happy: [0, 1], int: [-1, 0] } },
-  { id: 'rest', label: '休む', desc: '無理をせず体と心を休める', when: { minAge: 6 }, tag: 'rest', effects: { health: [2, 4], happy: [1, 3] } },
+  { id: 'rest', childReplace: true, label: '休む', desc: '無理をせず体と心を休める', when: { minAge: 6 }, tag: 'rest', effects: { health: [2, 4], happy: [1, 3] } },
 
   // 成人
   { id: 'job_search', kind: 'jobSearch', label: '求人を見る', desc: '見るだけなら行動回数は減らない。応募で1回使う', when: { minAge: 15, notStudentUnder: 18 } },

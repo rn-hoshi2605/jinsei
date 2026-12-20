@@ -5,8 +5,9 @@ import {policies} from "../engine/routine.js";
 import { employment, EDU_LEVELS } from '../data/jobs.js';
 import { yen, signed, STAT_LABELS } from '../engine/util.js';
 import {
-  region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle,
+  region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle, affiliation,
 } from '../engine/state.js';
+import { STATUS_LABEL, PEOPLE_GROUPS } from '../data/relationships.js';
 import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare } from '../engine/finance.js';
 import { getActions, jobListings, actionTargets, actionOptions } from '../engine/game.js';
 import { CONTRACTS } from '../data/contracts.js';
@@ -14,7 +15,7 @@ import { TIMELINE_GROUPS, TIMELINE_IMPORTANT, TIMELINE_FILTERS } from '../data/t
 import { ACTIONS_DONE_TEXT } from '../data/results.js';
 import { DEATH_GROUPS } from '../data/deathCauses.js';
 import { autobiography, lifeSummary } from '../engine/autobio.js';
-import { personalityLabel } from '../engine/romance.js';
+import { personalityLabel, relationLine, relationYears, metViaLabel } from '../engine/romance.js';
 
 export const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -177,12 +178,9 @@ export function lifeView(s, tab, ctx) {
         <div><div class="name">${esc(p.name)}</div><div class="muted small">${esc(s.birthplace||s.country.nameJa)}・${esc(region(s).label)}</div></div>
         ${btn('menu', 'メニュー', { cls: 'small ghost' })}
       </div>
-      <div class="hud-grid">
-        <div><span class="muted small">学校・職業</span><br>${esc(occupationLabel(s))}${p.job ? `<br><span class="small">${esc(employment(p.job))}・${p.job.leave?"休職中（無給）":"年収"+yen(p.job.salary)}</span>` : ''}</div>
-        <div><span class="muted small">貯金</span><br><strong>${yen(p.savings)}</strong>${p.ill ? '<br><span class="small">⚠ 病気療養中</span>' : ''}</div>
-      </div>
+      ${hudProfile(s)}
       ${Object.entries(STAT_LABELS).map(([k, l]) => (k==='health'?'<div class="well"></div>':'')+statBar(l, p.stats[k])).join('')}
-      <div class="actions-left">任意の行動　残り <strong>${left}</strong> / ${s.year.actionsMax} 回 <span class="muted small">（${esc(STAGE_LABELS[stage(s)])}）</span></div>
+      <div class="actions-left">任意の行動　残り <strong>${left}</strong> / ${s.year.actionsMax} 回 <span class="muted small">（${esc(stage(s) === 'unemployed' ? affiliation(s).status : STAGE_LABELS[stage(s)])}）</span></div>
     </header>
     ${ctx.saveError ? `<div class="card warn" role="alert"><strong>保存に失敗しました</strong><p class="small">${esc(ctx.saveError)}</p><div class="row">${btn('retry-save', '再試行', { cls: 'small' })}${btn('export', '書き出す', { cls: 'small' })}</div></div>` : ''}
     ${controls(s,ctx)}
@@ -190,6 +188,22 @@ export function lifeView(s, tab, ctx) {
     <div class="tab-body">${body}</div>
     <div class="next-bar">${btn('next-year', left > 0 ? `次の年へ（行動を${left}回残す）` : '次の年へ', { cls: 'primary wide' })}</div>
   </section>`;
+}
+
+/** 所属（学校）と仕事・アルバイトを分けて表示する。在学中は「無職」にしない */
+function hudProfile(s) {
+  const p = s.player;
+  const a = affiliation(s);
+  const rows = [];
+  if (a.school) rows.push(['所属', a.school]);
+  if (a.major) rows.push([p.school?.id === 'university' ? '学部' : '学科', a.major]);
+  if (a.work) rows.push([a.school ? 'アルバイト' : '仕事', `${a.work}${p.job ? `（${employment(p.job)}）` : ''}`]);
+  if (!a.school && !a.work) rows.push(['所属', a.status]);
+  if (p.job) rows.push(['年収', p.job.leave ? '休職中（無給）' : yen(p.job.salary)]);
+  rows.push(['貯金', `<strong>${yen(p.savings)}</strong>`]);
+  const rel = relationLine(s);
+  if (rel) rows.push(['恋愛', esc(rel)]);
+  return `<dl class="hud-prof">${rows.map(([k, v], i) => `<div><dt>${k}</dt><dd>${k === '貯金' || k === '恋愛' ? v : esc(v)}</dd></div>`).join('')}</dl>${p.ill ? '<p class="small">⚠ 病気療養中</p>' : ''}`;
 }
 
 /** 家族・関係者の出来事か（年表の種類で分類。旧版のデータもそのまま分類できる） */
@@ -218,9 +232,13 @@ function doneCard(s, ctx) {
 function actionsTab(s, ctx = {}) {
   const acts = getActions(s);
   const p=s.player;
-  const statuses=p.age>=18&&!p.school&&!p.job&&!p.retired?['無職','求職中','定職なし',...(partner(s)?.status==='married'?['専業主婦・主夫']:[]),...(p.savings>0?['資産生活者']:[])]:[];
+  const statuses=p.age>=18&&!p.school&&!p.job&&!p.retired&&!p.flags?.ronin?['無職','求職中','定職なし',...(partner(s)?.status==='married'?['専業主婦・主夫']:[]),...(p.savings>0?['資産生活者']:[])]:[];
   const feed = recentFeed(s);
-  if (!acts.length) return `${feed}<p class="muted">今できる行動はない。「次の年へ」で進む。</p>`;
+  if (!acts.length) {
+    const msg = p.age < 3 ? '0〜2歳は自動で過ごします。「次の年へ」か自動進行で進みます。' : '今できる行動はない。「次の年へ」で進む。';
+    return `${feed}<p class="muted">${msg}</p>`;
+  }
+  const kidHead = acts.some((a) => a.kind === 'kid') ? `<h3 class="kid-head">【${p.age}歳のあなた】今年は何をして過ごす？</h3>` : '';
   const done = s.phase === 'actions' && !s.pending && s.year.actionsLeft <= 0;
   const item = (a) => {
       const meta = [];
@@ -242,32 +260,96 @@ function actionsTab(s, ctx = {}) {
     const open = acts.filter((a) => a.enabled);
     return `${doneCard(s, ctx)}${feed}${status}${open.length ? ul(open) : ''}<details class="card"><summary>行動の一覧（今年はもう選べません）</summary>${ul(acts.filter((a) => !a.enabled))}</details>`;
   }
-  return `${feed}${status}${ul(acts)}`;
+  return `${feed}${status}${kidHead}${ul(acts)}`;
 }
 
 function wishLabel(v) {
   return v >= 67 ? '強い' : v >= 34 ? 'ふつう' : '弱い';
 }
 
-const STATUS_LABEL = { acquaintance: '知り合い', dating: '交際中', married: '結婚', ex: '元恋人', divorced: '元配偶者', widowed: '死別', drifted: '疎遠' };
+const nameBtn = (x, extra = '') => `<button type="button" class="link-row" data-act="person" data-arg="${esc(x.id)}"><strong>${esc(x.name)}</strong>　<span class="tag">${esc(STATUS_LABEL[x.status] || '')}</span>${extra}<span class="chev" aria-hidden="true">›</span></button>`;
 
 function personCard(x) {
   return `<li class="card person">
-    <div><strong>${esc(x.name)}</strong>　<span class="tag">${STATUS_LABEL[x.status]}</span></div>
+    ${nameBtn(x, x.crush ? '　<span class="tag">気になる</span>' : '')}
     <div class="muted small">${x.age}歳・${esc(x.jobTitle)}・${x.income ? `年収${yen(x.income)}` : '収入なし'}・${esc(personalityLabel(x.personality))}・結婚願望${wishLabel(x.marriageWish)}</div>
     ${statBar('相手の好意', x.affection)}${statBar('相手の信頼', x.trust)}${statBar('自分の好意', x.feeling)}
   </li>`;
 }
 
+/** 人物の分類（data/relationships.js の PEOPLE_GROUPS）。家族は別枠 */
+export function peopleGroups(s) {
+  const pt = partner(s);
+  const act = activePeople(s).filter((x) => x !== pt);
+  const out = {
+    partner: pt ? [pt] : [],
+    crush: act.filter((x) => x.crush),
+    close: act.filter((x) => !x.crush && x.status === 'close'),
+    friend: act.filter((x) => !x.crush && x.status === 'friend'),
+    acquaintance: act.filter((x) => !x.crush && x.status === 'acquaintance'),
+    past: s.people.filter((x) => ['ex', 'exfiance', 'divorced', 'widowed'].includes(x.status)),
+  };
+  return out;
+}
+
 function peopleTab(s) {
   const fam = s.family.map((f) => `<li>${esc(f.label)}　${esc(f.name)}　${f.alive ? `${f.relation==='sibling'?gap(f.age,s.player.age):f.age+'歳'}・${esc(f.jobTitle)}${f.income ? `・年収${yen(f.income)}` : ''}` : `<span class="muted">${f.deathAge}歳で死去</span>`}</li>`).join('');
-  const pt = partner(s);
-  const act = activePeople(s);
-  const past = s.people.filter((x) => !act.includes(x) && x.status !== 'drifted');
+  const g = peopleGroups(s);
+  const rel = relationLine(s);
+  const sections = PEOPLE_GROUPS.map((d) => {
+    const xs = g[d.id];
+    if (!xs.length) return '';
+    if (d.collapsed) return `<details class="card"><summary>${d.label}（${xs.length}人）</summary><ul class="plain">${xs.map((x) => `<li>${nameBtn(x, `<span class="small muted">（${x.endAge ?? '?'}歳まで）</span>`)}</li>`).join('')}</ul></details>`;
+    return `<h3>${d.label}</h3><ul class="plain">${xs.map(personCard).join('')}</ul>`;
+  }).join('');
+  const none = Object.values(g).every((xs) => !xs.length);
   return `<h3>家族</h3><div class="card"><ul class="plain">${fam}</ul>${s.player.age < 30 ? `<p class="small">世帯年収 ${yen(householdIncome(s))}・家計は${esc(economyLabel(s))}</p>` : ''}</div>
-    <h3>パートナー</h3>${pt ? `<ul class="plain">${personCard(pt)}</ul>` : '<p class="muted">いない（交際や結婚をしない人生も選べる）</p>'}
-    <h3>知り合い</h3>${act.filter((x) => x !== pt).length ? `<ul class="plain">${act.filter((x) => x !== pt).map(personCard).join('')}</ul>` : '<p class="muted">まだいない。18歳から「出会いを探す」で知り合える。</p>'}
-    ${past.length ? `<details><summary>過去の関係（${past.length}人）</summary><ul class="plain">${past.map((x) => `<li>${esc(x.name)}　${STATUS_LABEL[x.status]}（${x.endAge}歳まで）</li>`).join('')}</ul></details>` : ''}`;
+    ${rel ? `<p class="rel-line">恋愛：<strong>${esc(rel)}</strong></p>` : ''}
+    ${sections}
+    ${none ? '<p class="muted">まだ家族以外の知り合いはいない。学校・職場・アルバイトなどで自然に出会うほか、「出会いを探す」でも知り合える。</p>' : ''}
+    <p class="small muted">名前を押すと、出会った場所や付き合いの長さを確認できます。</p>`;
+}
+
+/** 人物の詳細。記録のない項目（旧版のデータ）は「記録なし」と表示し、推測で埋めない */
+function personSheet(s, id) {
+  const x = s.people.find((q) => q.id === id);
+  if (!x) return '<p>この人物は見つかりません。</p>';
+  const p = s.player;
+  const y = relationYears(s, x);
+  const none = '<span class="muted">記録なし</span>';
+  const v = (val, fmt = (a) => esc(a)) => (val === undefined || val === null ? none : fmt(val));
+  const rows = [
+    ['年齢', x.alive === false ? `${x.age}歳（死去）` : `${x.age}歳`],
+    ['年齢差', esc(gap(x.age, p.age))],
+    ['職業', esc(x.jobTitle || '')],
+    ['年収', x.income ? yen(x.income) : '収入なし'],
+    ['性格', esc(personalityLabel(x.personality))],
+    ['関係', esc(STATUS_LABEL[x.status] || '')],
+    ['出会った場所・きっかけ', v(metViaLabel(x))],
+    ['出会った年齢', v(x.metAge, (a) => `${a}歳`)],
+    ['知り合ってからの年数', v(y.known, (a) => `${a}年`)],
+  ];
+  if (x.sinceAge !== undefined && x.sinceAge !== null) {
+    rows.push(['交際を始めた年齢', `${x.sinceAge}歳`], ['交際期間', `${y.dating}年`]);
+  }
+  if (x.engagedAge !== undefined && x.engagedAge !== null) rows.push(['婚約した年齢', `${x.engagedAge}歳`]);
+  if (x.marriedAge !== undefined && x.marriedAge !== null) rows.push(['結婚した年齢', `${x.marriedAge}歳`], ['結婚期間', `${y.married}年`]);
+  if (x.endAge !== undefined && x.endAge !== null) rows.push(['関係が終わった年齢', `${x.endAge}歳`]);
+  const hist = s.timeline.filter((t) => t.personId === x.id);
+  return `<h3>${esc(x.name)}</h3>
+    <table class="ledger small">${rows.map(([k, val]) => `<tr><th>${k}</th><td>${val}</td></tr>`).join('')}</table>
+    ${statBar('相手の好意', x.affection)}${statBar('相手の信頼', x.trust)}
+    ${hist.length ? `<h4>これまでの出来事</h4>${timelineList(hist)}` : ''}
+    ${btn('close-sheet', '閉じる', { cls: 'wide' })}`;
+}
+
+/** 入学・卒業などの節目の通知。確認するまで自動進行を止める */
+function noticeSheet(s) {
+  const n = s.notices?.[0];
+  if (!n) return btn('close-sheet', '閉じる', { cls: 'primary wide' });
+  return `<div class="card milestone" role="status"><p class="v-title">【${esc(n.title)}】</p>
+    <ul class="plain ms-lines">${(n.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>
+    ${btn('ack-notice', esc(n.button || '確認した'), { arg: n.id, cls: 'primary wide' })}`;
 }
 
 function moneyTab(s) {
@@ -343,6 +425,8 @@ export function sheetView(sheet, s, ctx) {
     case 'confirm-action': inner = confirmActionSheet(s, sheet.actionId); break;
     case 'dialog': inner = dialogSheet(sheet); break;
     case 'menu': inner = menuSheet(); break;
+    case 'notice': inner = noticeSheet(s); break;
+    case 'person': inner = personSheet(s, sheet.id); break;
     default: inner = '';
   }
   return `<div class="sheet-backdrop"><div class="sheet" role="dialog" aria-modal="true">${sheetBar(sheet, s)}${inner}</div></div>`;
@@ -351,7 +435,7 @@ export function sheetView(sheet, s, ctx) {
 /** シート上部の「× 閉じる」。必須の選択・結果の確認・人生の終わりには出さない（スクロールしなくても押せる位置に固定） */
 function sheetBar(sheet, s) {
   if (sheet.type === 'pending') return '<div class="sheet-bar"><span class="small muted">必須の選択</span></div>';
-  if (sheet.type === 'result') return '';
+  if (sheet.type === 'result' || sheet.type === 'notice') return '';
   if (sheet.type === 'summary' && s.phase === 'ended') return '';
   return `<div class="sheet-bar">${btn('close-sheet', '× 閉じる', { cls: 'small close' })}</div>`;
 }
@@ -382,13 +466,14 @@ function resultSheet(r, s, ctx = {}) {
     buttons = `<div class="card done"><strong>${ACTIONS_DONE_TEXT}</strong></div><div class="stack tight">
       ${btn('ack-result', '▶ 自動進行を再開', { arg: 'play', cls: 'primary' })}${btn('ack-result', '次の年へ', { arg: 'next' })}${btn('ack-result', '← 生活画面に戻る', { arg: 'back', cls: 'ghost' })}</div>`;
   } else {
-    const label = pd ? '確認して、次の選択へ' : ctx.running && s.phase === 'actions' ? '確認して自動進行を続ける' : '確認した';
+    const label = r.enroll && !pd ? r.enroll.button : pd ? '確認して、次の選択へ' : ctx.running && s.phase === 'actions' ? '確認して自動進行を続ける' : '確認した';
     buttons = btn('ack-result', label, { cls: 'primary wide' });
   }
   return `<h3>${judged ? '' : esc(r.title)} ${judged ? '' : badge}</h3>
     ${head}
     ${r.text ? `<p>${esc(r.text)}</p>` : ''}
     ${trip}
+    ${r.enroll ? `<div class="card milestone"><p class="v-title">【${esc(r.enroll.title)}】</p><ul class="plain ms-lines">${r.enroll.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : ''}
     ${(r.notes || []).map((n) => `<p>${esc(n)}</p>`).join('')}
     ${changesBlock(r)}
     ${next}
@@ -416,7 +501,7 @@ function optionsSheet(s, actionId) {
 function pendingSheet(pd,expanded) {
   const more=pd.type==='scene'&&!expanded;
   const choices=more?[...pd.options.slice(0,4),pd.options.at(-1)]:pd.options;
-  return `<h3>${esc(pd.title)}</h3><p>${esc(pd.text)}</p>
+  return `<h3>${pd.milestone ? `【${esc(pd.title)}】` : esc(pd.title)}</h3><p class="pre">${esc(pd.text)}</p>
     <p class="small muted">選ぶまで先に進めません。アプリを閉じても、この選択から再開できます。</p>
      ${more?btn('expand','すべての選択肢を見る',{cls:'small'}):''}
     <ul class="opts">${choices

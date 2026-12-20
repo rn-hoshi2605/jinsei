@@ -7,6 +7,7 @@ import { qualLabels, jobTitle } from './state.js';
 const TURNING_TYPES = new Set([
   'exam_pass', 'exam_fail', 'school_quit', 'path_work', 'ronin', 'job_start', 'quit', 'promotion', 'retire', 'reemploy',
   'dating', 'marriage', 'breakup', 'divorce', 'bereavement', 'illness', 'move', 'family_death', 'qual',
+  'school_enter', 'school_grad', 'engaged', 'engagement_end', 'reunion', 'close_friend', 'path_free',
 ]);
 
 export function turningPoints(state, max = 8) {
@@ -32,7 +33,7 @@ export function lifeSummary(state) {
   const tl = state.timeline;
   const count = (type) => tl.filter((t) => t.type === type).length;
   const jobs = tl.filter((t) => t.type === 'job_start');
-  const loves = state.people.filter((x) => ['dating', 'married', 'ex', 'divorced', 'widowed'].includes(x.status));
+  const loves = state.people.filter((x) => ['dating', 'engaged', 'married', 'ex', 'exfiance', 'divorced', 'widowed'].includes(x.status));
   return {
     name: p.name,
     ageAtDeath: state.death ? state.death.age : p.age,
@@ -72,14 +73,24 @@ export function autobiography(state) {
   if (fails.length) add(fails[0].age, `受験では${fails.length}回、不合格を経験した。`);
   const ronin = first('ronin');
   if (ronin) add(ronin.age, `${ronin.age}歳のとき、翌年の再挑戦を選んだ。`);
+  // 中学より先の入学・卒業（小・中は毎回同じなので、最終学歴の卒業だけ）
+  for (const x of all('school_enter').filter((t) => !['elementary', 'middle'].includes(t.schoolId))) {
+    if (!passes.some((y) => y.age === x.age)) add(x.age, `${x.age}歳で${strip(x.text)}。`);
+  }
   const grads = all('school_grad');
   if (grads.length) {
     const last = grads.at(-1);
-    add(last.age, `${last.age}歳で${SCHOOLS[last.schoolId]?.label || '学校'}を卒業した${last.age >= 30 ? '（学び直し）' : ''}。`);
+    add(last.age + 1, `${last.age + 1}歳で${strip(last.text).replace(/。.*$/, '')}${last.age >= 30 ? '（学び直し）' : ''}。`);
   }
+  const freePath = first('path_free');
+  // 卒業・進路の選択は年末に行うので、文の年齢は卒業時（翌年）の年齢にそろえる
+  if (freePath) add(freePath.age + 1, `${freePath.age + 1}歳で学校を終え、しばらく自由に過ごす時間を選んだ。`);
   for (const x of all('school_quit')) add(x.age, `${x.age}歳のとき、${strip(x.text)}。`);
   const workPath = first('path_work');
-  if (workPath) add(workPath.age, `${workPath.age}歳で、進学せずに働く道を選んだ。`);
+  if (workPath) {
+    const after = workPath.text.startsWith('卒業後');
+    add(workPath.age + 1, after ? `卒業後は就職活動を始めた。` : `${workPath.age + 1}歳で、進学せずに働く道を選んだ。`);
+  }
 
   const jobs = all('job_start');
   if (jobs.length) {
@@ -88,7 +99,7 @@ export function autobiography(state) {
     if (p.rejections) t += `。不採用は${p.rejections}回あった`;
     add(jobs[0].age, `${t}。`);
   } else if (p.age >= 20) {
-    add(20, '勤め先に就くことはなかった。');
+    add(Math.max(20, grads.length ? grads.at(-1).age + 1 : 0) + 0.5, '勤め先に就くことはなかった。');
   }
   const quits = all('quit');
   if (quits.length) add(quits[0].age, `${quits[0].age}歳のとき、${strip(quits[0].text)}${quits.length > 1 ? `。その後も${quits.length - 1}回、仕事を離れた` : ''}。`);
@@ -98,9 +109,20 @@ export function autobiography(state) {
 
   const dating = all('dating');
   const marriage = all('marriage');
+  // 交際・結婚した相手との出会い（記録があるときだけ）
+  const metOf = (id) => tl.find((t) => t.type === 'meet' && t.personId === id);
+  const loved = new Set([...dating, ...marriage].map((t) => t.personId).filter(Boolean));
+  for (const id of loved) {
+    const m = metOf(id);
+    if (m && /で.+と出会った/.test(m.text)) add(m.age, `${m.age}歳のとき、${strip(m.text)}。`);
+  }
+  const close = all('close_friend');
+  if (close.length) add(close[0].age, `${close[0].age}歳のとき、${strip(close[0].text)}${close.length > 1 ? `。生涯で${close.length}人の親友に恵まれた` : ''}。`);
+  for (const e of all('engaged')) add(e.age, `${e.age}歳で${strip(e.text)}。`);
+  for (const e of all('reunion')) add(e.age, `${e.age}歳のとき、${strip(e.text)}。`);
   for (const m of marriage) add(m.age, `${m.age}歳で${strip(m.text)}。`);
   if (!marriage.length && dating.length) add(dating[0].age, `${dating[0].age}歳で初めて交際した。生涯で${dating.length}人と交際し、結婚はしなかった。`);
-  for (const e of tl.filter((t) => ['breakup', 'divorce', 'bereavement'].includes(t.type))) add(e.age, `${e.age}歳のとき、${strip(e.text)}。`);
+  for (const e of tl.filter((t) => ['breakup', 'divorce', 'bereavement', 'engagement_end'].includes(t.type))) add(e.age, `${e.age}歳のとき、${strip(e.text)}。`);
   const recon = first('reconcile');
   if (recon) add(recon.age, `${recon.age}歳のとき、すれ違いを話し合いで乗り越えた。`);
 

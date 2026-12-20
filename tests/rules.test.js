@@ -65,7 +65,7 @@ test('見送り・休息・辞退など本人が決める行為は抽選しな�
 
 test('行動回数: 任意行動は年1回。行動を残して年を終えられる', () => {
   let s = generateBirth(createRng(2));
-  assert.equal(s.year.actionsMax, 1);
+  assert.equal(s.year.actionsMax, 0, '0〜2歳は自動で過ごす');
   for (let i = 0; i < 4; i++) s = G.advanceYear(s, s.rev, createRng(i), { forceSurvive: true });
   assert.equal(s.player.age, 4);
   assert.equal(s.year.actionsMax, 1);

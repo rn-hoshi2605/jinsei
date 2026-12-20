@@ -36,11 +36,12 @@ function unseenResult() {
   return ui.screen === 'life' && r && r.show && !r.seen ? r : null;
 }
 
-/** 表示中のシート。優先順：確認・メニュー等 → 未確認の結果 → 年のまとめ → 未決の選択 */
+/** 表示中のシート。優先順：確認・メニュー等 → 未確認の結果 → 節目の通知（入学・卒業） → 年のまとめ → 未決の選択 */
 function currentSheet() {
   const top = ui.sheets[0];
   if (top && top.type !== 'summary') return top;
   if (unseenResult()) return { type: 'result', fromState: true };
+  if (ui.screen === 'life' && ui.current?.notices?.length) return { type: 'notice' };
   if (top) return top;
   if (ui.screen === 'life' && ui.current?.pending) return { type: 'pending' };
   return null;
@@ -255,6 +256,8 @@ const handlers = {
     if (mode === 'next' && !currentSheet() && !ui.busy) { handlers['next-year'](); return; }
     render();
   },
+  'ack-notice'(id) { mutate((s) => G.acknowledgeNotice(s, s.rev, id)); },
+  person(id) { ui.sheets.unshift({ type: 'person', id }); render(); },
   'cancel-contract'(id) {
     dialog('年間契約の解約', ['解約しても、支払い済みの今年の分は戻りません。来年からの支払いがなくなります。行動回数は使いません。'], { okAct: 'cancel-contract-ok', okLabel: '解約する', danger: true, contractId: id });
   },

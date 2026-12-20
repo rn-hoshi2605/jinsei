@@ -90,7 +90,8 @@ test('T03 子どもの勉強の有無で能力と受験確率に差が出る。�
   // 幼児の行動
   const infantIds = G.getActions(base).map((a) => a.id);
   for (const ng of ['job_search', 'quit_job', 'confess', 'propose', 'meet_people', 'breakup']) assert.ok(!infantIds.includes(ng), ng);
-  assert.equal(base.year.actionsMax, 1, '0〜3歳は年1回');
+  assert.equal(base.year.actionsMax, 0, '0〜2歳は自動で過ごす（任意の行動なし）');
+  assert.deepEqual(infantIds, []);
 
   const run = (policy) => {
     const rng = createRng(7);
@@ -98,7 +99,12 @@ test('T03 子どもの勉強の有無で能力と受験確率に差が出る。�
     while (s.player.age < 14) {
       while (s.year.actionsLeft > 0) {
         const ids = G.getActions(s).filter((a) => a.enabled).map((a) => a.id);
-        const pick = policy === 'study' ? ['picture_books', 'study'].find((x) => ids.includes(x)) : ['play_outside', 'play_friends'].find((x) => ids.includes(x));
+        const acts = G.getActions(s).filter((a) => a.enabled);
+        // 3〜14歳は年ごとの遊びの候補から、知力（勉強する）か運動・対人の遊びを選ぶ
+        const kidOf = (keys) => acts.find((a) => a.kind === 'kid' && keys.some((k) => a.effects[k]))?.id;
+        const pick = policy === 'study'
+          ? (ids.includes('study') ? 'study' : kidOf(['int']) || ids[0])
+          : (kidOf(['sport', 'soc']) || ['play_friends', 'sports'].find((x) => ids.includes(x)) || acts.find((a) => !a.effects?.int)?.id || ids[0]);
         s = act(s, pick, {}, rng);
       }
       s = advanceAll(s, rng);
@@ -215,9 +221,15 @@ test('T06 無収入でも好意・信頼が高ければ結婚できる。本人�
   const pct = proposeChance(base).pct;
   assert.ok(pct > 0, `成功確率 ${pct}`);
   assert.equal(G.getActions(base).find((a) => a.id === 'propose').enabled, true);
-  const married = act(base, 'propose', {}, createScriptedRng([0]));
-  assert.equal(married.people[0].status, 'married');
+  const engaged = act(base, 'propose', {}, createScriptedRng([0]));
+  assert.equal(engaged.people[0].status, 'engaged', 'プロポーズが成功すると婚約');
+  assert.ok(engaged.timeline.some((t) => t.type === 'engaged'));
+  const year1 = advance(engaged, createRng(1));
+  assert.equal(year1.people[0].status, 'engaged', '婚約した年は婚約中');
+  const married = advance(year1, createRng(1));
+  assert.equal(married.people[0].status, 'married', '婚約した翌年の年末に結婚');
   assert.ok(married.timeline.some((t) => t.type === 'marriage'));
+  assert.ok(married.lastYearSummary.important.some((t) => t.includes('結婚しました')));
 
   // 年収が高くても断られることがある
   const rich = adultState({ age: 28, job: job('consultant') });
@@ -239,7 +251,7 @@ test('T06 無収入でも好意・信頼が高ければ結婚できる。本人�
       assert.equal(no.people[0].status, 'dating');
       assert.ok(!no.timeline.some((t) => t.type === 'marriage'));
       const yes = resolve(after, 'yes', createRng(1), { forceSurvive: true });
-      assert.equal(yes.people[0].status, 'married');
+      assert.equal(yes.people[0].status, 'engaged');
     }
   }
   assert.ok(found, '相手からのプロポーズが発生する');
@@ -254,9 +266,12 @@ function playToEnd(seed, { romance = true, log = [] } = {}) {
   while (s.phase !== 'ended') {
     assert.ok(guard++ < 3000, '停止せずに終わる');
     if (s.pending) {
-      const opts = s.pending.options.filter((o) => !o.disabled && (romance || !['yes', 'repair'].includes(o.id)));
+      const opts = s.pending.options.filter((o) => !o.disabled && (romance || !['yes', 'repair', 'accept', 'invite'].includes(o.id)));
       assert.ok(opts.length > 0, '選べる選択肢がある');
-      s = G.resolvePending(s, s.rev, s.pending.id, rng.pick(opts).id, rng);
+      const pd = s.pending;
+      const pick = rng.pick(opts).id;
+      s = G.resolvePending(s, s.rev, pd.id, pick, rng);
+      if (pd.type === 'relation' && pd.ctx.kind === 'confess' && pick === 'accept') log.push({ id: 'confessed_accept' });
       continue;
     }
     const acts = G.getActions(s).filter((a) => a.enabled && (romance || !romanceIds.has(a.id)));
@@ -309,8 +324,10 @@ test('T07 恋愛しない人生と、離婚後に再び交際する人生の両�
   s = act(s, 'confess', { personId: first.id }, createScriptedRng([0]));
   s = advanceAll(s, rng);
   s = act(s, 'propose', {}, createScriptedRng([0]));
-  assert.equal(s.people[0].status, 'married');
+  assert.equal(s.people[0].status, 'engaged');
   s = advanceAll(s, rng);
+  s = advanceAll(s, rng);
+  assert.equal(s.people[0].status, 'married');
   s = act(s, 'breakup', {}, rng);
   assert.equal(s.people[0].status, 'divorced');
   s = advanceAll(s, rng);
@@ -334,7 +351,8 @@ test('T07 恋愛しない人生と、離婚後に再び交際する人生の両�
     const confessOk = log.filter((l) => l.id === 'confess' && l.success).length;
     const proposeOk = log.filter((l) => l.id === 'propose' && l.success).length;
     const proposeNg = log.filter((l) => l.id === 'propose' && l.success === false).length;
-    assert.equal(life.timeline.filter((t) => t.type === 'dating').length, confessOk);
+    const acceptedOk = log.filter((l) => l.id === 'confessed_accept').length;
+    assert.equal(life.timeline.filter((t) => t.type === 'dating').length, confessOk + acceptedOk, '交際の開始は、成功した告白と承諾した告白の数と一致');
     assert.equal(life.timeline.filter((t) => t.type === 'propose_fail').length, proposeNg);
     assert.ok(life.timeline.filter((t) => t.type === 'marriage').length >= proposeOk);
     const ages = life.timeline.map((t) => t.age);

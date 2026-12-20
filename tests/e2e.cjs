@@ -57,6 +57,12 @@ async function clickAct(page, act, arg) {
 
 /** 結果シートを確認する（終了案内のときは「生活画面に戻る」） */
 async function ackResult(page) {
+  const n = page.locator('.sheet [data-act="ack-notice"]');
+  if (await n.count()) {
+    await n.first().click();
+    await settle(page);
+    return true;
+  }
   const a = page.locator('.sheet [data-act="ack-result"][data-arg=""], .sheet [data-act="ack-result"][data-arg="back"]');
   if (await a.count()) {
     await a.first().click();
@@ -77,6 +83,19 @@ async function closeSheets(page) {
   }
 }
 
+/** 再生・一時停止。出会いなどの選択が出ていれば先に答えてから押す（選択中は再生ボタンが覆われる） */
+async function pressPlay(page) {
+  for (let i = 0; i < 5; i++) {
+    while (await answerPending(page));
+    try {
+      await page.locator('[data-act="play"]').first().click({ timeout: 2000 });
+      await settle(page);
+      return;
+    } catch { /* 押す直前に選択が出た */ }
+  }
+  throw new Error('再生ボタンを押せない');
+}
+
 /** シートの下にあるボタンも押す（自動進行の一時停止など） */
 async function forceAct(page, act, arg) {
   await page.evaluate(([a, g]) => {
@@ -87,7 +106,7 @@ async function forceAct(page, act, arg) {
 }
 
 async function hudSavings(page) {
-  const t = await page.locator('.hud-grid').innerText();
+  const t = await page.locator('.hud-prof').innerText();
   return t.match(/貯金\s*([\-0-9,億万円]+)/)[1];
 }
 
@@ -259,7 +278,7 @@ function idbPut(page, rec) {
     if (shots) await page.screenshot({ path: path.join(shots, 'result.png') });
     await closeSheets(page);
     assert.match(await page.locator('.hud').innerText(), /看護師/);
-    assert.match(await page.locator('.hud').innerText(), /年収500万円/);
+    assert.match(await page.locator('.hud').innerText(), /年収\s*500万円/);
   });
 
   await step('T09 破損ファイルを読み込んでも現在のデータは変わらない', async () => {
@@ -362,7 +381,8 @@ function idbPut(page, rec) {
     }
     assert.ok((await age(page)) >= a0 + 3, `操作なしで年齢が進む（${a0}→${await age(page)}）`);
     await noHorizontalScroll(page, '自動進行');
-    await clickAct(page, 'play');
+    await forceAct(page, 'play'); // 出会いなどの選択が出ていても一時停止できる
+    while (await answerPending(page));
     assert.equal(await playLabel(page), '▶ 再生');
     const a1 = await age(page);
     await page.waitForTimeout(2500);
@@ -377,7 +397,7 @@ function idbPut(page, rec) {
     assert.equal(await page.locator('[data-act="policy"][data-arg="art"]').getAttribute('aria-pressed'), 'true');
     assert.match(await page.locator('[data-act="policy"][data-arg="art"]').innerText(), /✓/);
     if (shots) await page.screenshot({ path: path.join(shots, 'life-auto.png'), fullPage: true });
-    await clickAct(page, 'play');
+    await pressPlay(page);
     await clickAct(page, 'tab', 'people');
     const ap = await age(page);
     await page.waitForTimeout(1600);
@@ -387,7 +407,7 @@ function idbPut(page, rec) {
     const t1 = Date.now();
     while ((await age(page)) === ap && Date.now() - t1 < 6000) { await answerPending(page); await page.waitForTimeout(150); }
     assert.ok((await age(page)) > ap, 'タブを戻ると再開する');
-    await clickAct(page, 'play');
+    await pressPlay(page);
     assert.equal(await playLabel(page), '▶ 再生');
     await clickAct(page, 'tab', 'timeline');
     await noHorizontalScroll(page, '年表');
@@ -396,7 +416,7 @@ function idbPut(page, rec) {
   });
 
   await step('v1.1 画面を隠すと進まず保存し、戻ると元の状態で再開する', async () => {
-    await clickAct(page, 'play');
+    await pressPlay(page);
     const before = (await idbGet(page)).savedAt;
     await page.waitForTimeout(20);
     await page.evaluate(() => {
@@ -413,7 +433,7 @@ function idbPut(page, rec) {
     await settle(page);
     assert.equal(await playLabel(page), 'Ⅱ 一時停止', '隠す前の再生状態を保つ');
     await closeSheets(page);
-    await clickAct(page, 'play');
+    await pressPlay(page);
     assert.equal(await playLabel(page), '▶ 再生');
   });
 
@@ -431,7 +451,7 @@ function idbPut(page, rec) {
     await clickAct(page, 'import-ok');
     await page.waitForSelector('.life');
     await clickAct(page, 'speed', 5);
-    await clickAct(page, 'play');
+    await pressPlay(page);
     const t0 = Date.now();
     const trace = [];
     while (!(await page.locator('.sheet:has-text("大切なお知らせ")').count()) && Date.now() - t0 < 15000) {
@@ -517,6 +537,105 @@ function idbPut(page, rec) {
     assert.equal(await page.locator('.sheet .verdict').count(), 0);
   });
 
+  await step('010/011 大学生の表示（所属・学部・アルバイト、無職と出さない）と、卒業の通知で自動進行が止まり確認で再開', async () => {
+    const { jobById } = await import('../src/data/jobs.js');
+    let e = H.adultState({ age: 19, savings: 300, edu: 'high' });
+    enrollSchool(e, 'university', '入学した', { rng: createRng(3) });
+    const j = jobById('part_time');
+    e.player.job = { jobId: j.id, title: j.title, baseSalary: j.salary, salary: j.salary, rank: 0, startAge: 19, yearsInJob: 0 };
+    await importState(e, 'univ.json');
+    const hud = await page.locator('.hud-prof').innerText();
+    assert.match(hud, /所属\s*大学1年生/);
+    assert.match(hud, /学部\s*\S+学部/);
+    assert.match(hud, /アルバイト\s*\S+/);
+    assert.ok(!hud.includes('無職'), hud);
+    await noHorizontalScroll(page, '大学生のHUD');
+    if (shots) await page.screenshot({ path: path.join(shots, 'uat2-student.png') });
+
+    // 小学6年の年末 → 卒業の通知（中学校生活を始める）
+    let k = generateBirth(createRng(21));
+    const r = createRng(22);
+    while (k.player.age < 11) {
+      k = G.advanceYear(k, k.rev, r, H.NO_RANDOM);
+      while (k.notices?.length) k = G.acknowledgeNotice(k, k.rev, k.notices[0].id);
+      while (k.pending) k = G.resolvePending(k, k.rev, k.pending.id, k.pending.options.find((o) => !o.disabled).id, r, H.NO_RANDOM);
+    }
+    assert.equal(k.player.school.id, 'elementary');
+    k.player.school.yearsDone = 5;
+    await importState(k, 'elem.json');
+    await forceAct(page, 'speed', 5);
+    await forceAct(page, 'play');
+    await page.waitForSelector('.sheet [data-act="ack-notice"]', { timeout: 15000 });
+    const nt = await page.locator('.sheet').innerText();
+    assert.match(nt, /【小学校を卒業しました！】/);
+    assert.match(nt, /中学校生活を始める/);
+    const a0 = await age(page);
+    await page.waitForTimeout(1500);
+    assert.equal(await age(page), a0, '通知を確認するまで進まない');
+    if (shots) await page.screenshot({ path: path.join(shots, 'uat2-grad-notice.png') });
+    await clickAct(page, 'ack-notice');
+    await closeSheets(page);
+    assert.match(await page.locator('.hud-prof').innerText(), /中学校1年生/);
+    assert.ok(await nextAgeChange(page, 8000), '確認後に自動進行を再開する');
+    await forceAct(page, 'play');
+    await forceAct(page, 'speed', 1);
+    while (await answerPending(page));
+    await closeSheets(page);
+  });
+
+  await step('012 幼少期の候補（【N歳のあなた】）は再読み込みしても変わらない', async () => {
+    let k = generateBirth(createRng(31));
+    const r = createRng(32);
+    while (k.player.age < 8) {
+      k = G.advanceYear(k, k.rev, r, H.NO_RANDOM);
+      while (k.notices?.length) k = G.acknowledgeNotice(k, k.rev, k.notices[0].id);
+      while (k.pending) k = G.resolvePending(k, k.rev, k.pending.id, k.pending.options.find((o) => !o.disabled).id, r, H.NO_RANDOM);
+    }
+    await importState(k, 'kid.json');
+    assert.match(await page.locator('.kid-head').innerText(), /【8歳のあなた】今年は何をして過ごす？/);
+    const ids = () => page.$$eval('.acts [data-act="action"]', (xs) => xs.map((x) => x.dataset.arg).filter((a) => a.startsWith('kid:')));
+    const before = await ids();
+    assert.ok(before.length >= 4 && before.length <= 6, `候補 ${before.length}個`);
+    await page.reload();
+    await page.waitForSelector('.title');
+    await clickAct(page, 'continue');
+    await page.waitForSelector('.life');
+    assert.deepEqual(await ids(), before, '再読み込みで抽選し直さない');
+    await noHorizontalScroll(page, '幼少期の行動');
+    if (shots) await page.screenshot({ path: path.join(shots, 'uat2-kid.png') });
+  });
+
+  await step('013 恋愛の状況表示・人物の分類と詳細（出会いの記録なしは「記録なし」）', async () => {
+    const { createPerson, addAcquaintance, startDating } = await import('../src/engine/romance.js');
+    const e = H.adultState({ age: 28, savings: 300 });
+    const rr = createRng(41);
+    const a = createPerson(e, rr, { encounterId: 'workplace' });
+    addAcquaintance(e, a);
+    startDating(e, a);
+    e.player.age = 30;
+    const b = createPerson(e, rr);
+    delete b.metVia; delete b.metAge;
+    e.people.push({ ...b, status: 'friend' });
+    await importState(e, 'people.json');
+    assert.match(await page.locator('.hud-prof').innerText(), /交際中（交際3年目）/);
+    await clickAct(page, 'tab', 'people');
+    const t = await page.locator('.tab-body').innerText();
+    assert.match(t, /配偶者・恋人/);
+    assert.match(t, /友人/);
+    assert.ok(!/気になる人\n/.test(t), '空の分類は出さない');
+    await clickAct(page, 'person', a.id);
+    const d1 = await page.locator('.sheet').innerText();
+    assert.match(d1, /職場/);
+    assert.match(d1, /交際期間\s*2年/);
+    await noHorizontalScroll(page, '人物の詳細');
+    if (shots) await page.screenshot({ path: path.join(shots, 'uat2-person.png') });
+    await clickAct(page, 'close-sheet');
+    await clickAct(page, 'person', b.id);
+    assert.match(await page.locator('.sheet').innerText(), /記録なし/);
+    await clickAct(page, 'close-sheet');
+    await clickAct(page, 'tab', 'actions');
+  });
+
   await step('002/003/005/006 旅行: 費用を確認→キャンセルで変化なし→国内旅行→行動0回の案内→自動再開', async () => {
     const e = H.adultState({ age: 30, savings: 100, job: JOBS.find((j) => j.id === 'office_clerk') });
     e.year.actionsLeft = 1;
@@ -561,7 +680,7 @@ function idbPut(page, rec) {
     await clickAct(page, 'tab', 'actions');
     // 行動0回でも「自動進行を再開」で進む
     const a0 = await age(page);
-    await clickAct(page, 'play');
+    await pressPlay(page);
     const dt = await nextAgeChange(page, 7000);
     assert.ok(dt !== null && (await age(page)) > a0, '行動0回から自動進行で次の年へ');
   });

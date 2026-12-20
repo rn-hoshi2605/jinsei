@@ -69,6 +69,20 @@ export function checkWhen(state, when = {}) {
         if (ok !== val) return false;
         break;
       }
+      // 在学中の学校（ID または ID の配列）
+      case 'school': {
+        const ids = Array.isArray(val) ? val : [val];
+        if (!p.school || !ids.includes(p.school.id)) return false;
+        break;
+      }
+      case 'partTime': if ((p.job?.jobId === 'part_time') !== val) return false; break;
+      // 前年以降に旅行した
+      case 'traveledRecently': {
+        const t = state.timeline.some((x) => x.type === 'travel' && x.age >= p.age - 1);
+        if (t !== val) return false;
+        break;
+      }
+      case 'hasContract': if (((p.contracts || []).length > 0) !== val) return false; break;
       case 'parentAgeAtLeast':
         if (!livingParents(state).some((f) => f.age >= val)) return false;
         break;

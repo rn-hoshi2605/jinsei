@@ -3,8 +3,9 @@ import { SCHOOLS, EXAMS, ADULT_COURSES } from '../data/education.js';
 import { PERSONALITY_BONUS } from '../data/world.js';
 import { QUALIFICATIONS } from '../data/jobs.js';
 import { clampPct } from './rng.js';
-import { addTimeline, eduRank, scaleCost } from './state.js';
+import { addTimeline, addNotice, eduRank, scaleCost } from './state.js';
 import { yen } from './util.js';
+import { MAJORS_BY_SCHOOL, GRAD_EDU_LABEL, SCHOOL_LIFE_WORD, SCHOOL_LIFE } from '../data/schoolLife.js';
 
 export function examChance(state, examId) {
   const p = state.player;
@@ -19,12 +20,80 @@ export function examChance(state, examId) {
   return { pct: clampPct(Math.max(2, Math.min(97, raw))), factors };
 }
 
-export function enrollSchool(state, schoolId, verb = '入学した') {
+/** 学部・学科を選ぶ（得意な能力に合うものが選ばれやすい）。rng がなければ最も得意な能力に合うもの */
+export function pickMajor(state, schoolId, rng) {
+  const list = MAJORS_BY_SCHOOL[schoolId];
+  if (!list) return null;
+  const st = state.player.stats;
+  const w = (m) => 1 + Math.max(0, (st[m.stat] ?? 50) - 40) / 10;
+  if (!rng) return [...list].sort((a, b) => w(b) - w(a))[0].label;
+  return rng.weighted(list, w).label;
+}
+
+/**
+ * 入学する。年末に入学した場合は翌年から通う（入学年齢は翌年の年齢）。
+ * opts.note: 「通信制」など / opts.notice: 入学の通知を出す（合格の結果画面で入学を伝えるときは出さない）
+ */
+export function enrollSchool(state, schoolId, verb = '入学した', opts = {}) {
   const p = state.player;
-  p.school = { id: schoolId, yearsDone: 0, startAge: p.age };
+  const startAge = state.phase === 'yearEnd' ? p.age + 1 : p.age;
+  const major = pickMajor(state, schoolId, opts.rng);
+  p.school = { id: schoolId, yearsDone: 0, startAge, ...(major ? { major } : {}), ...(opts.note ? { note: opts.note } : {}) };
   p.examPrep = 0;
   p.flags.ronin = false;
-  addTimeline(state, 'school_enter', `${SCHOOLS[schoolId].label}に${verb}。`, { schoolId });
+  const name = `${SCHOOLS[schoolId].label}${opts.note ? `（${opts.note}）` : ''}${major ? `の${major}` : ''}`;
+  addTimeline(state, 'school_enter', `${name}に${verb}。`, { schoolId });
+  if (opts.notice) addNotice(state, { kind: 'enter', ...enrollInfo(state) });
+}
+
+/** 入学の案内（合格の結果画面・入学の通知で使う） */
+export function enrollInfo(state, { passed = false } = {}) {
+  const sc = state.player.school;
+  const def = SCHOOLS[sc.id];
+  const word = SCHOOL_LIFE_WORD[sc.id] || '学校生活';
+  const fee = scaleCost(state, def.tuition);
+  const lines = [`新しい${word}が始まります。`, `入学年齢：${sc.startAge}歳`];
+  if (sc.major) lines.push(`${sc.id === 'university' ? '学部' : '学科'}：${sc.major}`);
+  lines.push(`修業年数：${def.years}年間`);
+  if (fee) lines.push(`年間学費：${yen(fee)}（家庭の支援がない分は本人負担）`);
+  lines.push(`卒業予定：${sc.startAge + def.years}歳`);
+  return {
+    title: passed ? `${def.label}に合格しました！` : `${def.label}${sc.note ? `（${sc.note}）` : ''}に入学しました！`,
+    lines, button: `${word}を始める`,
+  };
+}
+
+/** 卒業の案内。gradAge は卒業時の年齢 */
+export function graduationInfo(state, schoolId, startAge, extra = []) {
+  const def = SCHOOLS[schoolId];
+  const p = state.player;
+  const gradAge = state.phase === 'yearEnd' ? p.age + 1 : p.age;
+  const years = def.years;
+  return {
+    title: `${def.label}を卒業しました！`,
+    lines: [`${years}年間の${SCHOOL_LIFE_WORD[schoolId] || '学校生活'}を終えました。`, `卒業時の年齢：${gradAge}歳`, `取得した学歴：${GRAD_EDU_LABEL[schoolId] || def.label}`, ...extra],
+  };
+}
+
+/** 大学・専門学校などを卒業したあとの進路（年末の必須選択） */
+export function afterGradOptions(state, tried = [], gradId = null) {
+  const opts = [{ id: 'job_hunt', label: '就職活動をする', pct: null, note: '求職中になる。「求人を見る」から応募できる' }];
+  for (const o of adultCourseOptions(state)) {
+    if (o.disabled || o.id === gradId || tried.includes(o.id)) continue;
+    opts.push({ ...o, label: `進学する：${o.label}` });
+  }
+  opts.push({ id: 'free', label: 'しばらく自由に過ごす', pct: null, note: '定職なしで過ごす。あとから求人に応募できる' });
+  return opts;
+}
+
+/** 学校生活の出来事（年末に、まだ見ていないものを1つ）。在学していなければ null */
+export function pickSchoolLife(state, rng) {
+  const sc = state.player.school;
+  if (!sc) return null;
+  const grade = sc.yearsDone + 1;
+  const seen = state.seenLife || [];
+  const c = SCHOOL_LIFE.filter((e) => e.schools.includes(sc.id) && (!e.grades || e.grades.includes(grade)) && !seen.includes(e.id));
+  return c.length ? rng.pick(c) : null;
 }
 
 export function graduate(state) {
@@ -36,10 +105,11 @@ export function graduate(state) {
     p.quals.push(def.grantsQual);
     text += `${QUALIFICATIONS[def.grantsQual].label}を取得した。`;
   }
-  addTimeline(state, 'school_grad', text, { schoolId: p.school.id });
+  addTimeline(state, 'school_grad', p.school.major ? text.replace(`${def.label}を`, `${def.label}（${p.school.major}）を`) : text, { schoolId: p.school.id });
   const id = p.school.id;
+  const startAge = p.school.startAge;
   p.school = null;
-  return { id, text };
+  return { id, text, startAge };
 }
 
 /** 成人の学び直しで受験できる課程と条件 */

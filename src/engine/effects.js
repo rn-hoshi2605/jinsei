@@ -8,7 +8,7 @@ import { addTimeline, partner, scaleCost, scaleIncome, nextId } from './state.js
 import { checkWhen, livingParents } from './conditions.js';
 import { applyExtra } from './finance.js';
 import { endCurrentJob, applyRank } from './career.js';
-import { createPerson, addAcquaintance, endRelationship, marry } from './romance.js';
+import { createPerson, addAcquaintance, endRelationship, engage } from './romance.js';
 
 export const EVENT_CHANCE = 0.55; // 年末にランダムイベントが起きる確率（暫定）
 
@@ -89,14 +89,15 @@ export function applyEffects(state, effects = {}, rng, ctx = {}) {
   if (pt && effects.partnerAffection) pt.affection = clampStat(pt.affection + effects.partnerAffection);
   if (pt && effects.partnerTrust) pt.trust = clampStat(pt.trust + effects.partnerTrust);
   if (pt && effects.endPartner) endRelationship(state, '相手から');
-  if (pt && effects.marry) marry(state, pt);
+  // 相手からのプロポーズを受けたときは婚約（結婚は翌年の年末）
+  if (pt && effects.marry) engage(state, pt);
   if (effects.retire && p.job) {
     addTimeline(state, 'retire', `${p.job.title}を定年退職した。`);
     endCurrentJob(state, '定年退職');
     p.retired = true;
   }
   if (effects.addAcquaintance) {
-    const person = createPerson(state, rng);
+    const person = createPerson(state, rng, { encounterId: state.player.age >= 16 ? 'friend_intro' : null });
     addAcquaintance(state, person);
     notes.push(`${person.name}（${person.age}歳・${person.jobTitle}）と知り合った。`);
   }

@@ -84,10 +84,10 @@ export function livingCost(state) {
 }
 
 /** 学費のうち本人負担分（年末に臨時収支として計上） */
-export function tuitionShare(state) {
-  const s = state.player.school;
-  if (!s) return 0;
-  const fee = scaleCost(state, SCHOOLS[s.id].tuition);
+/** 学費の本人負担（schoolId はその年に通った学校。省略時は在学中の学校） */
+export function tuitionShare(state, schoolId = state.player.school?.id) {
+  if (!schoolId || !SCHOOLS[schoolId]) return 0;
+  const fee = scaleCost(state, SCHOOLS[schoolId].tuition);
   if (!fee) return 0;
   const support = state.player.age < 18 ? Math.max(0.8, familySupportRate(state)) : familySupportRate(state);
   return Math.round(fee * (1 - support));
@@ -106,8 +106,11 @@ export function applyExtra(state, label, amount, type = 'once') {
  */
 export function settleYear(state) {
   const p = state.player;
-  const tuition = tuitionShare(state);
-  if (tuition) applyExtra(state, `学費（${SCHOOLS[p.school.id].label}・本人負担）`, -tuition, 'school');
+  // 学費は「その年に通った学校」の分を払う（年末に卒業した学校の最終学年も含む。年末に入学した学校は翌年から）。
+  // yearSchoolId は game.js の advanceYear が年末の処理の前に記録する。旧データ（記録なし）は在学中の学校。
+  const schoolId = state.yearSchoolId !== undefined ? state.yearSchoolId : p.school?.id;
+  const tuition = tuitionShare(state, schoolId);
+  if (tuition) applyExtra(state, `学費（${SCHOOLS[schoolId].label}・本人負担）`, -tuition, 'school');
   const inc = annualIncome(state);
   const tax = inc.support ? 0 : taxFor(inc.amount);
   const living = livingCost(state);
