@@ -231,7 +231,7 @@ function existingDesc() {
 }
 
 const PREVIEW_KINDS = new Set(['promotion', 'treatment', 'propose', 'quit', 'retire', 'breakup']);
-const OPTION_KINDS = new Set(['contract', 'travel']);
+const OPTION_KINDS = new Set(['contract', 'travel', 'loanPrepay']);
 const TARGET_KINDS = new Set(['spendTime', 'confess', 'enroll']);
 
 const handlers = {

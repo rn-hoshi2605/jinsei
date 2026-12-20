@@ -13,10 +13,11 @@ import {
   snapshot, diffSnapshots, addTimeline, nextId, partner, activePeople, scaleCost, scaleIncome,
 } from './state.js';
 import { checkWhen } from './conditions.js';
-import { applyExtra, settleYear } from './finance.js';
+import { applyExtra, settleYear, prepayOptions, payLoan } from './finance.js';
 import {
-  generateListings, listingView, acceptOffer, endCurrentJob, promotionCheck, promotionChance, applyRank,
+  generateListings, listingView, acceptOffer, endCurrentJob, promotionCheck, promotionChance, applyRank, autoJobEligible, autoJobSearch,
 } from './career.js';
+import { AUTO_JOB_RULES } from '../data/jobCategories.js';
 import {
   examChance, enrollSchool, graduate, adultCourseOptions, highSchoolOptions, afterHighOptions,
   enrollInfo, graduationInfo, afterGradOptions, pickSchoolLife, schoolYears, univOptions, univSelection, scholarChance, PLAN_LABELS,
@@ -97,7 +98,7 @@ export function getActions(state) {
     if (kidsMode && def.childReplace) continue;
     if (!checkWhen(state, def.when)) continue;
     const item = { id: def.id, kind: def.kind || null, label: def.label, desc: def.desc, note: def.note || null, confirm: def.confirm || null, cost: def.cost ? scaleCost(state, def.cost) : 0, effects: def.effects || null, enabled: true, reason: null };
-    if (def.kind === 'contract' || def.kind === 'travel') {
+    if (def.kind === 'contract' || def.kind === 'travel' || def.kind === 'loanPrepay') {
       const opts = actionOptions(state, def.id);
       item.options = opts;
       item.minCost = Math.min(...opts.map((o) => o.cost ?? o.fee));
@@ -160,6 +161,7 @@ export function actionOptions(state, actionId) {
   if (!def) return [];
   if (def.kind === 'contract') return contractOptions(state, def).map((o) => ({ ...o, cost: o.fee, annual: true }));
   if (def.kind === 'travel') return travelOptions(state);
+  if (def.kind === 'loanPrepay') return prepayOptions(state);
   return [];
 }
 
@@ -332,6 +334,18 @@ export function performAction(state, rev, actionId, params = {}, rng) {
       res.title = `${opt.label}の思い出`;
       res.travel = { destination: dest.text, cost: opt.cost, episode: ep };
       res.text = `${dest.text}へ${opt.label}に出かけた（費用${yen(opt.cost)}）。${ep}`;
+      break;
+    }
+    case 'loanPrepay': {
+      // 奨学金の繰上返済（UAT3 022）：残高を超えては返さない
+      const opt = prepayOptions(s).find((o) => o.id === params.optionId);
+      if (!opt) throw new GameError('unavailable', '返す金額が見つかりません。');
+      if (opt.disabled) throw new GameError('disabled', opt.reason);
+      const amt = payLoan(s, opt.cost, '奨学金の繰上返済', 'loan_prepay');
+      p.loan.prepaid = (p.loan.prepaid || 0) + amt;
+      res.title = '奨学金の繰上返済';
+      res.show = true;
+      res.text = p.loan.balance ? `奨学金を${yen(amt)}繰上返済した。残高は${yen(p.loan.balance)}。` : `奨学金を${yen(amt)}繰上返済し、すべて返し終えた。`;
       break;
     }
     case 'qual': {
@@ -597,10 +611,14 @@ export function advanceYear(state, rev, rng, opts = {}) {
   if (!opts.forceNoEvent) {
     const rel = pickRelationEvent(s, rng);
     if (rel) s.endQueue.push({ type: 'relation', data: rel });
-    const scene=!rel&&opts.routine&&rng.chance(SCENE_CHANCE)?chooseScene(s,rng):null;
+    // 自動の就職活動（UAT3 023）：働く意思のある無職の成人。内定が出たらその年の選択として返事をする
+    const autoJob = !rel && autoJobEligible(s) && rng.chance(AUTO_JOB_RULES.chance);
+    if (autoJob) s.endQueue.push({ type: 'autojob' });
+    const scene=!rel&&!autoJob&&opts.routine&&rng.chance(SCENE_CHANCE)?chooseScene(s,rng):null;
     if(scene)s.endQueue.push({type:'scene',scene});
+    // ランダムイベントは就職活動の年も起きる（病気など選択のない出来事を減らさない）。選択のある出来事だけ、内定の返事と重ねない
     const ev = !rel&&!scene&&pickRandomEvent(s, rng);
-    if (ev) s.endQueue.push({ type: 'event', id: ev.id });
+    if (ev && !(autoJob && eventById(ev.id)?.choices)) s.endQueue.push({ type: 'event', id: ev.id });
   }
   s.endQueue.push({ type: 'settle' });
   s.lastResult = null;
@@ -614,6 +632,7 @@ function processQueue(s, rng, opts) {
     if (item.type === 'school') handleSchool(s, rng);
     else if(item.type==='scene') makePending(s,item.scene);
     else if (item.type === 'relation') makePending(s, item.data);
+    else if (item.type === 'autojob') handleAutoJob(s, rng);
     else if (item.type === 'event') handleEvent(s, item, rng);
     else if (item.type === 'settle') settle(s, rng, opts);
   }
@@ -672,6 +691,35 @@ function handleSchool(s, rng) {
   if (p.flags.ronin) {
     makePending(s, { source: 'mandatory', type: 'exam_retry', title: '再受験', text: '1年間の準備を経て、再び受験の時期が来た。', options: afterHighOptions(s, []), ctx: { tried: [] } });
   }
+}
+
+/** 自動の就職活動（UAT3 023）。採用は通常の内定確率で判定し、内定が出たら承諾・辞退を選ぶ */
+function handleAutoJob(s, rng) {
+  const p = s.player;
+  const found = autoJobSearch(s, rng);
+  if (!found) {
+    s.yearNotes.push('仕事を探したが、応募できる求人が見つからなかった。');
+    return;
+  }
+  const { listing, view } = found;
+  p.applications++;
+  const r = rollSuccess(view.pct, rng);
+  if (!r.success) {
+    p.rejections++;
+    addTimeline(s, 'job_reject', `仕事を探して${listing.title}に応募したが、不採用だった。`, { jobId: listing.jobId, auto: true });
+    s.yearNotes.push(`仕事を探して${listing.title}に応募したが、不採用だった（内定確率${view.pct}％）。`);
+    return;
+  }
+  addTimeline(s, 'job_offer', `仕事を探して${listing.title}に応募し、内定を得た。`, { jobId: listing.jobId, auto: true });
+  const text = `仕事を探して${listing.title}（${listing.contract}・提示年収${yen(listing.salary)}）に応募し、内定が出た（内定確率${view.pct}％）。承諾するか辞退するかを選ぶ。`;
+  makePending(s, {
+    source: 'auto', type: 'job_offer', title: '内定の返事', text,
+    options: [
+      { id: 'accept', label: '承諾する', pct: null, note: offerNote(s, listing) },
+      { id: 'decline', label: '辞退する', pct: null, note: '今の状況を続ける（自分で求人を探すこともできる）' },
+    ],
+    ctx: { listing: { ...listing }, auto: true },
+  });
 }
 
 function handleEvent(s, item, rng) {

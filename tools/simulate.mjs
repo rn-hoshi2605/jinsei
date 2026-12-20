@@ -59,11 +59,12 @@ export const PATTERNS = {
   auto: { label: '⑤ 完全おまかせ', policy: 'balance', acts: false, act: {}, pick: () => 1 },
 };
 
-function playLife(seed, pat) {
+export function playLife(seed, pat) {
   const rng = createRng(seed);
   let s = generateBirth(rng);
   s = G.setPolicy(s, s.rev, pat.policy);
-  const st = { prompts: 0, required: 0, optional: 0, kinds: {}, notices: 0, hobbyYears: 0, hobbyCount: 0, hobbyCost: 0, maxLoan: 0 };
+  const st = { prompts: 0, required: 0, optional: 0, kinds: {}, notices: 0, hobbyYears: 0, hobbyCount: 0, hobbyCost: 0, maxLoan: 0,
+    healthHobby: false, anyHobby: false, workYears: 0, adultYears: 0, idleYears: 0 };
   let lastAge = s.player.age;
   let guard = 0;
   const yearEnd = () => {
@@ -77,6 +78,16 @@ function playLife(seed, pat) {
         st.hobbyCost -= h.extras.filter((e) => e.type === 'contract').reduce((a, e) => a + e.amount, 0);
       }
       st.maxLoan = Math.max(st.maxLoan, p.loan?.balance || 0);
+      // UAT3 021〜023 の追加指標（旧版のコードでも同じ定義で数えられるように、状態だけを見る）
+      const cs = (p.contracts || []).map((c) => c.id);
+      if (cs.length) st.anyHobby = true;
+      if (cs.some((id) => HEALTH_HOBBIES.includes(id))) st.healthHobby = true;
+      if (s.phase !== 'ended' && p.age >= 22 && p.age <= 64) {
+        st.adultYears++;
+        if (p.job) st.workYears++;
+      }
+      if (s.phase !== 'ended' && p.age >= 18 && p.age <= 64 && !p.job && !p.school && !p.retired && !p.flags?.ronin &&
+          !['専業主婦・主夫', '資産生活者'].includes(p.lifeStatus)) st.idleYears++;
       lastAge = p.age;
     }
   };
@@ -137,8 +148,16 @@ function playLife(seed, pat) {
   return { s, st };
 }
 
+/** 健康系の趣味（旧版の「ジム」も含む） */
+const HEALTH_HOBBIES = ['gym', 'walking', 'running'];
+const median = (xs) => {
+  if (!xs.length) return null;
+  const a = [...xs].sort((x, y) => x - y);
+  return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
+};
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const avg = (xs) => (xs.length ? sum(xs) / xs.length : 0);
+const avgOrNull = (xs) => (xs.length ? avg(xs) : null);
 const ratio = (a, b) => (b ? a / b : null);
 const isUniv = (id) => id === 'university' || SCHOOLS[id]?.kind === 'university';
 const TERTIARY = (id) => isUniv(id) || ['nursing', 'vocational', 'care_course'].includes(id);
@@ -164,6 +183,17 @@ function metrics(lives) {
   const hy = sum(lives.map(({ st }) => st.hobbyYears));
   const out = [
     ['lifespan', '平均寿命（歳）', avg(lives.map(({ s }) => s.death.age)), '全人生'],
+    ['lifespan_median', '寿命の中央値（歳）', median(lives.map(({ s }) => s.death.age)), '全人生'],
+    ['lifespan_min', '最低寿命（歳）', Math.min(...lives.map(({ s }) => s.death.age)), '全人生'],
+    ['lifespan_max', '最高寿命（歳）', Math.max(...lives.map(({ s }) => s.death.age)), '全人生'],
+    ['death_u40', '40歳未満の死亡割合', ratio(lives.filter(({ s }) => s.death.age < 40).length, lives.length), '全人生'],
+    ['death_u65', '65歳未満の死亡割合', ratio(lives.filter(({ s }) => s.death.age < 65).length, lives.length), '全人生'],
+    ['live_90', '90歳以上まで生存した割合', ratio(lives.filter(({ s }) => s.death.age >= 90).length, lives.length), '全人生'],
+    ['live_100', '100歳以上まで生存した割合', ratio(lives.filter(({ s }) => s.death.age >= 100).length, lives.length), '全人生'],
+    ['health_hobby_rate', '健康系の趣味を持った割合', ratio(r18.filter(({ st }) => st.healthHobby).length, r18.length), '18歳まで生きた人生'],
+    ['lifespan_health_hobby', '平均寿命：健康系の趣味あり（歳）', avgOrNull(r18.filter(({ st }) => st.healthHobby).map(({ s }) => s.death.age)), '18歳まで生き、健康系の趣味（散歩・ランニング・ジム）を続けたことがある人生'],
+    ['lifespan_no_health_hobby', '平均寿命：健康系の趣味なし（歳）', avgOrNull(r18.filter(({ st }) => !st.healthHobby).map(({ s }) => s.death.age)), '18歳まで生き、健康系の趣味を持たなかった人生'],
+    ['lifespan_no_hobby', '平均寿命：趣味なし（歳）', avgOrNull(r18.filter(({ st }) => !st.anyHobby).map(({ s }) => s.death.age)), '18歳まで生き、趣味（年間契約）を1つも持たなかった人生'],
     ['high', '高校進学率', ratio(r16.filter(({ s }) => entered(s, (id) => ['high', 'high_easy'].includes(id))).length, r16.length), '16歳まで生きた人生'],
     ['univ', '大学進学率', ratio(univEntrants.length, r19.length), '19歳まで生きた人生（成人後の入学も含む）'],
   ];
@@ -181,6 +211,8 @@ function metrics(lives) {
     ['univ_grad_of_entrants', '大学卒業率（入学者中）', ratio(r23.filter(({ s }) => gradU(s)).length, r23.filter(({ s }) => entered(s, isUniv)).length), '23歳まで生き、大学に入学した人生'],
     ['loan_rate', '奨学金利用率', ratio(borrowers.length, tertiary.length), '大学・専門学校・看護学校・介護福祉の課程に入学した人生'],
     ['loan_max', '平均奨学金残高（最大時・万円）', avg(borrowers.map(({ st }) => st.maxLoan)), '奨学金を借りた人生'],
+    ['loan_paid', '奨学金完済率', borrowers.length ? ratio(borrowers.filter(({ s }) => loanDebt(s) <= 0).length, borrowers.length) : null, '奨学金を借りた人生（死亡時に残高0）'],
+    ['loan_paid_60', '奨学金完済率（60歳まで生きた人生）', borrowers.length ? ratio(borrowers.filter(({ s }) => s.death.age >= 60 && loanDebt(s) <= 0).length, borrowers.filter(({ s }) => s.death.age >= 60).length) : null, '奨学金を借り、60歳まで生きた人生'],
     ['loan_end', '死亡時の平均奨学金残高（万円）', avg(borrowers.map(({ s }) => loanDebt(s))), '奨学金を借りた人生'],
     ['quals', '平均資格取得数', avg(r22.map(({ s }) => s.player.quals.length)), '22歳まで生きた人生'],
     ['hobbies', '平均趣味保有数（年間契約）', hy ? sum(lives.map(({ st }) => st.hobbyCount)) / hy : 0, '18歳以上の人年（年末時点の契約数）'],
@@ -190,6 +222,8 @@ function metrics(lives) {
     ['married', '結婚経験率', ratio(r50.filter(({ s }) => marriedAges(s).length).length, r50.length), '50歳まで生きた人生'],
     ['first_marriage', '平均初婚年齢（歳）', avg(firstMarriage), '結婚した人生'],
     ['divorce', '離婚率', ratio(divorces, marriages), '結婚の件数（再婚を含む）'],
+    ['employment', '就業率', ratio(sum(lives.map(({ st }) => st.workYears)), sum(lives.map(({ st }) => st.adultYears))), '22〜64歳の人年（アルバイト・休職中を含む）'],
+    ['idle_years', '無職期間の平均年数', avg(r18.map(({ st }) => st.idleYears)), '18歳まで生きた人生（18〜64歳で仕事・学校・浪人・引退・専業主婦（主夫）・資産生活者のどれでもない年）'],
     ['income', '平均年収（万円）', avg(incomes), '22〜64歳で収入のあった人年'],
     ['savings', '死亡時の平均貯金額（万円）', avg(lives.map(({ s }) => s.player.savings)), '全人生'],
     ['networth', '死亡時の平均純資産額（万円）', avg(lives.map(({ s }) => net(s))), '全人生（貯金−奨学金残高）'],
@@ -207,11 +241,13 @@ function metrics(lives) {
 
 const fmt = (key, v) => {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
-  if (/^(high|univ|tier_|univ_grad|loan_rate|dated|married|divorce|negative)/.test(key) && !/^(loan_max|loan_end)/.test(key)) return `${(v * 100).toFixed(1)}％`;
-  if (/^(lifespan|first_marriage|met|quals|hobbies|prompts)/.test(key)) return v.toFixed(2);
+  if (/^(high|univ|tier_|univ_grad|loan_rate|loan_paid|loan_paid_60|dated|married|divorce|negative|death_|live_|health_hobby_rate|employment)/.test(key) && !/^(loan_max|loan_end)/.test(key)) return `${(v * 100).toFixed(1)}％`;
+  if (/^(lifespan|first_marriage|met|quals|hobbies|prompts|idle_years)/.test(key)) return v.toFixed(2);
   return Math.round(v).toLocaleString('ja-JP');
 };
 
+// 直接実行したときだけ集計する（調査用に playLife を import できるように）
+if (process.argv[1]?.endsWith('simulate.mjs')) {
 const names = patternArg === 'all' ? Object.keys(PATTERNS) : patternArg.split(',');
 const results = {};
 const t0 = Date.now();
@@ -254,3 +290,4 @@ if (csvOut) {
   fs.writeFileSync(csvOut, `${lines.join('\n')}\n`);
 }
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ lives: N, seeds: [SEED0, SEED0 + N - 1], ms, results }, null, 1));
+}

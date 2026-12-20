@@ -47,6 +47,7 @@ export const ACTIONS = [
   { id: 'fine_dining', label: '高級レストランで食事する', desc: '特別な日に、少し贅沢な食事をする', when: { minAge: 18 }, tag: 'rest', cost: 3, effects: { happy: [3, 5] } },
   // UAT3 020：趣味は年間契約（data/contracts.js）。ジム（筋トレ）・習い事もここに統合した。始めるときだけ行動回数を1回使う
   { id: 'hobby', kind: 'contract', contracts: 'hobbies', label: '新しい趣味を始める', desc: '読書・ランニング・ピアノ・ゴルフ・海外旅行など。毎年自動で続き、家計の画面からいつでもやめられる', when: { minAge: 18 } },
+  { id: 'loan_prepay', kind: 'loanPrepay', label: '奨学金を繰上返済する', desc: '貯金から奨学金の残高を前倒しで返す（UAT3 022）', when: { hasLoan: true, student: false, minAge: 18 } },
   { id: 'travel', kind: 'travel', label: '旅行に行く', desc: '国内旅行か海外旅行を選ぶ。行き先は抽選', when: { minAge: 18 } },
   { id: 'brand', label: 'ブランド品を買う', desc: '憧れの品を手に入れる。満足感は大きいが高価', when: { minAge: 18 }, tag: 'rest', cost: 30, effects: { happy: [4, 6], soc: [0, 1] } },
   { id: 'volunteer', label: '地域の活動に参加する', desc: '地域の人と関わる', when: { minAge: 18 }, tag: 'social', effects: { soc: [2, 3], happy: [1, 3] } },

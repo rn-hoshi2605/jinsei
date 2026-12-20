@@ -5,6 +5,7 @@
 // IDは保存データ（player.contracts）から参照されるので変えない（gym / lesson_* は v1.1 の旧ID）。
 // cat: 分類（画面では分類ごとに表示） / effects: 1年ごとの能力の増減幅 [最小, 最大]（高い能力ほど伸びにくい。趣味全体で1つの能力は年 HOBBY_RULES.statCap まで）
 // note: そのほかの説明 / events: 趣味の出来事の種類（data/hobbyEvents.js）
+// healthHobby: 健康系の趣味（UAT3 021 で健康の効果を＋1。運動能力 sport とは別の能力 health を上げる）
 // travelAbroad: 毎年の海外旅行を含む（その年は単発の海外旅行と二重に払わない）
 export const HOBBY_CATEGORIES = [
   { id: 'learn', label: '学び・語学' },
@@ -17,9 +18,9 @@ export const HOBBY_CATEGORIES = [
 export const CONTRACTS = {
   reading: { label: '読書', cat: 'learn', fee: 1, desc: '本を読む時間をつくる', effects: { int: [1, 2] }, events: ['praise'] },
   lesson_lang: { label: '語学教室', cat: 'learn', fee: 15, desc: '外国語を学ぶ', effects: { int: [1, 2], soc: [0, 1] }, note: 'TOEIC・英検の学習の蓄積が少し増える', events: ['friend'], langStudy: 3 },
-  walking: { label: '散歩', cat: 'sport', fee: 0, desc: '近所をのんびり歩く', effects: { health: [1, 2] }, note: '費用はかからない', events: ['friend'] },
-  running: { label: 'ランニング', cat: 'sport', fee: 2, desc: '走って体力をつける', effects: { sport: [1, 2], health: [1, 2] }, events: ['injury', 'award', 'friend'] },
-  gym: { label: '筋トレ（ジム）', cat: 'sport', fee: 10, desc: 'ジムで体を鍛える', effects: { health: [2, 3], sport: [0, 1] }, events: ['injury', 'friend'] },
+  walking: { label: '散歩', cat: 'sport', fee: 0, desc: '近所をのんびり歩く', effects: { health: [2, 3] }, healthHobby: true, note: '費用はかからない', events: ['friend'] },
+  running: { label: 'ランニング', cat: 'sport', fee: 2, desc: '走って体力をつける', effects: { sport: [1, 2], health: [2, 3] }, healthHobby: true, events: ['injury', 'award', 'friend'] },
+  gym: { label: '筋トレ（ジム）', cat: 'sport', fee: 10, desc: 'ジムで体を鍛える', effects: { health: [3, 4], sport: [0, 1] }, healthHobby: true, events: ['injury', 'friend'] },
   lesson_sport: { label: 'ダンス', cat: 'sport', fee: 12, desc: 'スクールでダンスを習う', effects: { sport: [1, 2], art: [0, 1] }, events: ['injury', 'award', 'friend', 'romance'] },
   tennis: { label: 'テニス', cat: 'sport', fee: 15, desc: 'スクールやサークルでテニスをする', effects: { sport: [1, 2], soc: [0, 1] }, events: ['injury', 'friend', 'romance'] },
   golf: { label: 'ゴルフ', cat: 'sport', fee: 50, desc: '練習場やコースを回る', effects: { sport: [0, 1], soc: [1, 2] }, note: '仕事の人脈が広がることがある', events: ['job', 'friend'] },
@@ -47,6 +48,8 @@ export const LESSON_IDS = ['lesson_lang', 'lesson_music', 'lesson_art', 'lesson_
 export const HOBBY_RULES = {
   /** 趣味全体で、1つの能力が1年に上がる上限（たくさん始めても簡単に最大にならない） */
   statCap: 4,
+  /** 能力ごとの上限（statCap より優先）。健康は健康系の趣味をいくつ続けても年4まで（UAT3 021：重ねがけで上がりすぎない） */
+  statCaps: { health: 4 },
   /** 趣味の出来事が起きる確率（年に1回まで。選択を求めず、文で知らせる） */
   eventChance: 0.1,
   /** 長く続けたときの表彰（年数） */

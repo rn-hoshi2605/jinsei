@@ -8,7 +8,7 @@ import {
   region, occupationLabel, stage, STAGE_LABELS, partner, activePeople, qualLabels, jobTitle, affiliation,
 } from '../engine/state.js';
 import { STATUS_LABEL, PEOPLE_GROUPS } from '../data/relationships.js';
-import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare, planShares, loanBalance, netWorth } from '../engine/finance.js';
+import { householdIncome, economyLabel, annualIncome, taxFor, livingCost, tuitionShare, planShares, loanBalance, netWorth, loanRepayment, LOAN_MODE_LABELS } from '../engine/finance.js';
 import { getActions, jobListings, actionTargets, actionOptions } from '../engine/game.js';
 import { CONTRACTS, HOBBY_CATEGORIES } from '../data/contracts.js';
 import { SCHOOLS, UNIV_RULES } from '../data/education.js';
@@ -372,7 +372,8 @@ function moneyTab(s) {
   const tuition = shares ? shares.own - shares.loan : tuitionShare(s);
   const extras = s.year.ledger.extras;
   const extraSum = extras.reduce((a, e) => a + e.amount, 0);
-  const repay = !sc && p.loan?.balance && inc.amount >= scaleIncome(s, UNIV_RULES.deferIncome) ? Math.min(p.loan.balance, p.loan.repay || Math.max(1, Math.ceil(p.loan.borrowed / UNIV_RULES.repayYears))) : 0;
+  const rp = !sc ? loanRepayment(s) : { mode: null, amount: 0, note: '' };
+  const repay = rp.amount;
   const projected = s.year.ledger.start + inc.amount - tax - living.amount + extraSum - tuition - repay;
   const hist = s.ledgerHistory.slice(-10).reverse();
   const contracts = p.contracts || [];
@@ -380,7 +381,7 @@ function moneyTab(s) {
     ...s.ledgerHistory.flatMap((h) => h.extras.map((e) => ({ ...e, age: e.age ?? h.age }))),
     ...extras.map((e) => ({ ...e, age: e.age ?? p.age })),
   ].filter((e) => e.amount < 0).slice(-30).reverse();
-  const TYPE = { once: '1回', contract: '趣味', travel: '旅行', school: '学費', loan_repay: '奨学金の返還', loan_in: '奨学金の借入' };
+  const TYPE = { once: '1回', contract: '趣味', travel: '旅行', school: '学費', loan_repay: '奨学金の返還', loan_reduced: '奨学金の返還（減額）', loan_prepay: '奨学金の繰上返済', loan_in: '奨学金の借入' };
   const hobbyCost = hobbyCostPerYear(s);
   const contractHtml = `<h3>趣味・習い事（年間）</h3>${contracts.length ? `<p class="small">1年間の趣味の費用：<strong>${yen(hobbyCost)}</strong>（年の初めに自動で支払う）</p><ul class="plain">${contracts.map((c) => {
     const d = CONTRACTS[c.id];
@@ -389,15 +390,19 @@ function moneyTab(s) {
       ${btn('cancel-contract', 'やめる', { arg: c.id, cls: 'small' })}</li>`;
   }).join('')}</ul>` : '<p class="muted small">続けている趣味はない。「新しい趣味を始める」から始められる。</p>'}`;
   const loan = loanBalance(s);
-  const schoolHtml = sc?.plan || loan || p.parentPaid ? `<h3>学費・奨学金</h3><div class="card"><table class="ledger small">
+  const schoolHtml = sc?.plan || loan || p.loan?.borrowed || p.parentPaid ? `<h3>学費・奨学金</h3><div class="card"><table class="ledger small">
     ${sc?.plan ? `<tr><th>今年の学費（${esc(SCHOOLS[sc.id].label)}）<br><span class="small muted">${esc(PLAN_LABELS[sc.plan.id])}</span></th><td>${yen(scFee)}</td></tr>
     <tr><th>親の負担<br><span class="small muted">本人の貯金からは引かない</span></th><td>${yen(shares.parent)}</td></tr>
     <tr><th>本人の負担</th><td>${yen(shares.own)}${shares.loan ? `<br><span class="small muted">うち奨学金で借りる ${yen(shares.loan)}</span>` : ''}</td></tr>` : ''}
     ${p.parentPaid ? `<tr><th>親が払った学費の合計</th><td>${yen(p.parentPaid)}</td></tr>` : ''}
     <tr><th>奨学金（貸与）の残高</th><td>${yen(loan)}</td></tr>
-    ${p.loan?.repay ? `<tr><th>毎年の返還額</th><td>${yen(p.loan.repay)}</td></tr>` : ''}
+    ${p.loan?.repay ? `<tr><th>毎年の返還額（通常返済）</th><td>${yen(p.loan.repay)}</td></tr>` : ''}
+    ${p.loan?.borrowed ? `<tr><th>借りた額／返した額</th><td>${yen(p.loan.borrowed)}／${yen(p.loan.repaid || 0)}${p.loan.prepaid ? `<br><span class="small muted">うち繰上返済 ${yen(p.loan.prepaid)}</span>` : ''}</td></tr>` : ''}
+    ${!sc && loan ? `<tr><th>今年の返還の見込み</th><td>${esc(LOAN_MODE_LABELS[rp.mode] || '')}　${yen(rp.amount)}${rp.note ? `<br><span class="small muted">${esc(rp.note)}</span>` : ''}</td></tr>` : ''}
+    ${p.loan?.borrowed ? `<tr><th>返還の猶予（累計）</th><td>${p.loan.deferYears || 0}年／${UNIV_RULES.maxDeferYears}年${p.loan.reducedYears ? `<br><span class="small muted">減額返済 ${p.loan.reducedYears}年</span>` : ''}</td></tr>` : ''}
+    ${p.loan?.borrowed && !loan ? `<tr><th>状態</th><td>完済${p.loan.doneAge ? `（${p.loan.doneAge}歳）` : ''}</td></tr>` : ''}
     <tr class="sum"><th>純資産（貯金−奨学金の残高）</th><td>${yen(netWorth(s))}</td></tr>
-  </table><p class="small muted">奨学金は卒業（在学の終了）の翌年から毎年返す。年収が少ない年は返還を猶予する。借りたお金は収入ではなく、借入と学費の支払いを分けて記録する。</p></div>` : '';
+  </table><p class="small muted">奨学金は卒業（在学の終了）の翌年から毎年返す（ゲーム独自の簡略化した制度）。年収${yen(scaleIncome(s, UNIV_RULES.reducedIncome))}未満の年は減額返済（半額）、${yen(scaleIncome(s, UNIV_RULES.deferIncome))}未満の年は返還を猶予する（累計${UNIV_RULES.maxDeferYears}年まで。使い切ったあとは減額返済）。行動「奨学金を繰上返済する」で前倒しで返せる。借りたお金は収入ではなく、借入と返還を分けて記録する。</p></div>` : '';
   const spendHtml = `<h3>支出の履歴</h3>${spend.length ? `<div class="scroll-x"><table class="hist"><tr><th>年齢</th><th>内容</th><th>種類</th><th>金額</th></tr>${spend.map((e) => `<tr><td>${e.age ?? ''}</td><td class="l">${esc(e.label)}</td><td class="l">${TYPE[e.type] || '1回'}</td><td>${e.amount}</td></tr>`).join('')}</table></div><p class="small muted">単位：万円・直近30件</p>` : '<p class="muted small">まだ支出はない。</p>'}`;
   return `<h3>今年の見込み（${p.age}歳）</h3>
   <div class="card"><table class="ledger">
@@ -407,7 +412,7 @@ function moneyTab(s) {
     <tr><th>生活費（本人負担）<br><span class="small muted">${esc(living.note)}</span></th><td>−${yen(living.amount)}</td></tr>
     ${extras.map((e) => `<tr><th>臨時：${esc(e.label)} <span class="small muted">支払い済み</span></th><td>${e.amount >= 0 ? '＋' : '−'}${yen(Math.abs(e.amount))}</td></tr>`).join('')}
     ${tuition ? `<tr><th>臨時：学費（本人負担${shares?.loan ? '・奨学金を除く' : ''}）<span class="small muted">年末に計上</span></th><td>−${yen(tuition)}</td></tr>` : ''}
-    ${!sc && p.loan?.balance ? `<tr><th>臨時：奨学金の返還 <span class="small muted">年末に計上${repay ? '' : '（今年は収入が少ないため猶予の見込み）'}</span></th><td>−${yen(repay)}</td></tr>` : ''}
+    ${!sc && p.loan?.balance ? `<tr><th>臨時：奨学金の返還 <span class="small muted">年末に計上${rp.mode === 'defer' ? '（今年は収入が少ないため猶予の見込み）' : rp.mode && rp.mode !== 'normal' ? `（${esc(LOAN_MODE_LABELS[rp.mode])}の見込み）` : ''}</span></th><td>−${yen(repay)}</td></tr>` : ''}
     <tr class="sum"><th>年末貯金（見込み）</th><td>${yen(projected)}</td></tr>
   </table>
   <p class="small muted">年末貯金 ＝ 年初貯金 ＋ 年間収入 − 税 − 生活費 ＋ 臨時収支。行動で支払った分は支払い時に貯金から引かれ、年末に重ねて引かれることはない。年収はその年の最終的な職業で計算する。</p></div>
@@ -528,6 +533,18 @@ function optionsSheet(s, actionId, sheet = {}) {
       ${btn('do-option', `${esc(o.label)}に行く`, { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
     </li>`).join('')}</ul>
     ${btn('close-sheet', '旅行をやめる', { cls: 'wide' })}`;
+  }
+  if (a.kind === 'loanPrepay') {
+    // 奨学金の繰上返済（UAT3 022）
+    return `<h3>奨学金を繰上返済する</h3>
+    <p class="small">貯金から奨学金の残高を前倒しで返す。行動回数を1回使う。今の残高：<strong>${yen(loanBalance(s))}</strong></p>
+    <ul class="opts">${opts.map((o) => `<li class="opt-card">
+      <div class="act-l">${esc(o.label)}</div>
+      ${o.desc ? `<div class="act-d">${esc(o.desc)}</div>` : ''}
+      ${moneyBlock(s, o.cost, null)}
+      ${btn('do-option', '返す', { arg: o.id, cls: 'primary', disabled: !!o.disabled })}
+    </li>`).join('')}</ul>
+    ${btn('close-sheet', 'キャンセル', { cls: 'wide' })}`;
   }
   // 新しい趣味を始める（UAT3 020）：分類ごとに表示する
   const cats = HOBBY_CATEGORIES.filter((c) => opts.some((o) => o.cat === c.id));
@@ -733,7 +750,7 @@ export function reviewView(s) {
     <div class="screen-bar">${btn('to-title', '← 戻る', { cls: 'small back' })}</div>
     <h2>${esc(sum.name)}の人生</h2>
     <div class="card"><div class="big">享年 ${sum.ageAtDeath}</div><div class="muted">${esc(sum.country)}生まれ・${esc(sum.cause || '')}</div>
-      <p>最終資産 <strong>${yen(sum.finalSavings)}</strong>・最終学歴 ${esc(sum.edu)}${sum.quals.length ? `・資格 ${esc(sum.quals.join('、'))}` : ''}</p>
+      <p>最終資産 <strong>${yen(sum.finalSavings)}</strong>${sum.loanBalance ? `（奨学金の残高${yen(sum.loanBalance)}・純資産${yen(sum.netWorth)}）` : ''}・最終学歴 ${esc(sum.edu)}${sum.quals.length ? `・資格 ${esc(sum.quals.join('、'))}` : ''}</p>
       <p class="small muted">年収・結婚・学歴は点数にしない。どんな人生だったかを振り返ろう。</p></div>
     <h3>自伝</h3><div class="card bio">${bio.map((l) => `<p>${esc(l)}</p>`).join('')}</div>
     <h3>転機</h3>${sum.turning.length ? timelineList(sum.turning) : '<p class="muted">大きな転機はなかった。</p>'}

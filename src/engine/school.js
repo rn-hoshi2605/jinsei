@@ -178,13 +178,12 @@ export function pickSchoolLife(state, rng) {
   return c.length ? rng.pick(c) : null;
 }
 
-/** 卒業の年末に自動で受ける国家試験（看護学校 → 看護師、医学部 → 医師、薬学部 → 薬剤師） */
+/** 卒業の年末に自動で受ける国家試験（看護学校 → 看護師、医学部 → 医師、歯学部 → 歯科医師、薬学部 → 薬剤師。学部は FACULTIES の exam） */
 function courseExams(schoolId, major) {
   const out = [];
   if (schoolId === 'nursing') out.push('nurse');
   const fac = facultyByLabel(major);
-  if (isUniversity(schoolId) && fac?.id === 'med') out.push('doctor');
-  if (isUniversity(schoolId) && fac?.id === 'pharm') out.push('pharm');
+  if (isUniversity(schoolId) && fac?.exam) out.push(fac.exam);
   return out;
 }
 
@@ -280,7 +279,7 @@ export function univOptions(state, tried = []) {
     opts.push({
       id, label: `${def.label}を受験する`, tier: def.label, difficulty: def.difficulty, pct: defMajor.pct, factors: defMajor.factors,
       fee, years: def.years, majors, defaultMajor: defMajor.id, plans, defaultPlan: defPlan,
-      note: `難易度 ${def.difficulty}・年間学費 ${yen(fee)}・${def.years}年制${def.faculties.some((f) => facultyById(f).years) ? '（医学部・薬学部は6年制）' : ''}`,
+      note: `難易度 ${def.difficulty}・年間学費 ${yen(fee)}・${def.years}年制${def.faculties.some((f) => facultyById(f).years) ? `（${def.faculties.filter((f) => facultyById(f).years).map((f) => facultyById(f).label).join('・')}は6年制）` : ''}`,
     });
   }
   opts.push({ id: 'back', label: 'ほかの進路を選ぶ', pct: null, note: '大学以外の進路の選択に戻る' });

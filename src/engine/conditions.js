@@ -47,6 +47,7 @@ export function checkWhen(state, when = {}) {
         break;
       }
       case 'retired': if (!!p.retired !== val) return false; break;
+      case 'hasLoan': if ((p.loan?.balance > 0) !== val) return false; break;
       case 'ill': if (!!p.ill !== val) return false; break;
       case 'minInt': if (p.stats.int < val) return false; break;
       case 'examYear': if (isExamYear(state) !== val) return false; break;

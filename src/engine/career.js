@@ -1,4 +1,4 @@
-import { CONTRACT_RATE } from '../data/jobCategories.js';
+import { CONTRACT_RATE, AUTO_JOB_RULES } from '../data/jobCategories.js';
 // G04 就職・転職、昇進
 import { JOBS, RANKS, EDU_LEVELS, QUALIFICATIONS, jobById } from '../data/jobs.js';
 import { SCHOOLS } from '../data/education.js';
@@ -87,6 +87,35 @@ export function listingView(state, listing) {
   const el = jobEligibility(state, job);
   const ch = offerChance(state, job);
   return { ...listing, eligible: el.ok, reasons: el.reasons, pct: el.ok ? ch.pct : null, factors: ch.factors };
+}
+
+/**
+ * 自動の就職活動の対象か（UAT3 023）。成人・学校に所属していない・仕事をしていない・働く意思がある・引退していない。
+ * 浪人生・休職中（仕事がある）・引退・専業主婦（主夫）・資産生活者・自分で働かないと決めた人は対象外。
+ * その年に自分で応募した・退職した年も対象外（プレイヤーの選択を優先する）。
+ */
+export function autoJobEligible(state) {
+  const p = state.player;
+  const R = AUTO_JOB_RULES;
+  if (p.age < R.minAge || p.age > R.maxAge) return false;
+  if (p.school || p.job || p.retired || p.flags?.ronin) return false;
+  if (!R.willingStatuses.includes(p.lifeStatus ?? null)) return false;
+  if (state.year?.listings?.items?.some((l) => l.applied)) return false;
+  if (state.timeline.some((t) => t.age === p.age && (t.type === 'quit' || t.type === 'retire'))) return false;
+  return true;
+}
+
+/**
+ * 自動の就職活動：通常どおり求人を作り、応募できる求人のうち内定確率がいちばん高いものに応募する。
+ * 戻り値 { listing, view } か、応募できる求人がなければ null。採用の判定は呼び出し側（通常の内定確率）。
+ */
+export function autoJobSearch(state, rng) {
+  const listings = generateListings(state, rng);
+  const views = listings.items.map((l) => listingView(state, l)).filter((v) => v.eligible);
+  if (!views.length) return null;
+  const best = views.reduce((a, b) => (b.pct > a.pct ? b : a));
+  const listing = listings.items.find((l) => l.id === best.id);
+  return { listing, view: best };
 }
 
 /** 内定を承諾する。承諾したときだけ勤務先・収入・職歴を更新する。 */

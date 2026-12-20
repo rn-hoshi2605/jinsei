@@ -337,7 +337,8 @@ function idbPut(page, rec) {
 
   await step('最後まで遊ぶと振り返り画面が表示される', async () => {
     let guard = 0;
-    while (!(await page.locator('.review').count()) && guard++ < 150) {
+    // 上限は無限ループを防ぐための安全装置（UAT3 023 で無職の年に内定の返事が加わり、1年あたりの操作が増えたため 150 → 300）
+    while (!(await page.locator('.review').count()) && guard++ < 300) {
       if (await page.locator('.sheet [data-act="to-review"]').count()) {
         await clickAct(page, 'to-review');
         break;
@@ -784,6 +785,50 @@ function idbPut(page, rec) {
     await clickAct(page, 'cancel-contract-ok');
     await page.waitForFunction(() => !document.querySelector('[data-act="cancel-contract"]'));
     await clickAct(page, 'tab', 'actions');
+  });
+
+  await step('UAT3 022/023 奨学金の繰上返済・返還の見込み（猶予の累計）と、自動の就職活動の内定の返事（375px）', async () => {
+    const e = H.adultState({ age: 24, savings: 300, edu: 'bachelor' });
+    e.player.loan = { balance: 80, borrowed: 600, repay: 40, repaid: 520, deferYears: 3 };
+    e.year.actionsLeft = 2;
+    e.year.actionsMax = 2;
+    await importState(e, 'uat3-loan.json');
+    await clickAct(page, 'tab', 'money');
+    let t = await page.locator('.tab-body').innerText();
+    for (const w of ['奨学金（貸与）の残高', '今年の返還の見込み', '返還猶予', '3年／10年', '純資産']) assert.ok(t.includes(w), w);
+    await noHorizontalScroll(page, '家計の画面（奨学金）');
+    if (shots) await page.screenshot({ path: path.join(shots, 'money-loan.png'), fullPage: true });
+    await clickAct(page, 'tab', 'actions');
+    await clickAct(page, 'action', 'loan_prepay');
+    await page.waitForSelector('.sheet [data-act="do-option"]');
+    t = await page.locator('.sheet').innerText();
+    for (const w of ['奨学金を繰上返済する', '10万円を返す', '50万円を返す', '残りの80万円をすべて返す', '実行後の貯金']) assert.ok(t.includes(w), w);
+    assert.ok(!t.includes('100万円を返す'), '残高（80万円）を超える金額は出さない');
+    await noHorizontalScroll(page, '繰上返済の画面');
+    if (shots) await page.screenshot({ path: path.join(shots, 'loan-prepay.png') });
+    await clickAct(page, 'do-option', 'all');
+    await page.waitForSelector('.sheet [data-act="ack-result"]');
+    assert.match(await page.locator('.sheet').innerText(), /すべて返し終えた/);
+    await clickAct(page, 'ack-result');
+    await clickAct(page, 'tab', 'money');
+    assert.match(await page.locator('.tab-body').innerText(), /完済/);
+    await clickAct(page, 'tab', 'actions');
+    // 自動の就職活動で内定が出た年（エンジンで作った状態を読み込む）
+    let offer = null;
+    for (let seed = 1; seed <= 50 && !offer; seed++) {
+      const a = H.adultState({ age: 25, savings: 300 });
+      const y = G.advanceYear(a, a.rev, createRng(seed), { routine: true, forceSurvive: true });
+      if (y.pending?.type === 'job_offer' && y.pending.ctx.auto) offer = y;
+    }
+    assert.ok(offer, '自動の就職活動で内定が出る状態');
+    await importState(offer, 'uat3-autojob.json');
+    await page.waitForSelector('.sheet [data-act="resolve"][data-arg="accept"]');
+    t = await page.locator('.sheet').innerText();
+    for (const w of ['内定の返事', '仕事を探して', '内定確率', '承諾する', '辞退する']) assert.ok(t.includes(w), w);
+    await noHorizontalScroll(page, '内定の返事');
+    if (shots) await page.screenshot({ path: path.join(shots, 'auto-job-offer.png') });
+    await clickAct(page, 'resolve', 'accept');
+    await page.waitForFunction(() => !document.querySelector('.sheet [data-act="resolve"]'));
   });
 
   await step('ページエラーがない', async () => {

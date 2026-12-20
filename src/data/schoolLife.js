@@ -13,9 +13,10 @@ export const FACULTIES = [
   { id: 'info', label: '情報学部', stat: 'int' },
   { id: 'art', label: '芸術学部', stat: 'art' },
   { id: 'sport', label: 'スポーツ科学部', stat: 'sport' },
-  // UAT3 015：6年制。卒業の年に国家試験を受ける（data/qualifications.js の doctor / pharm）
-  { id: 'med', label: '医学部', stat: 'int', years: 6 },
-  { id: 'pharm', label: '薬学部', stat: 'int', years: 6 },
+  // UAT3 015：6年制。卒業の年に国家試験（exam：data/qualifications.js の資格ID）を受ける。歯学部は UAT3 024 で追加
+  { id: 'med', label: '医学部', stat: 'int', years: 6, exam: 'doctor' },
+  { id: 'pharm', label: '薬学部', stat: 'int', years: 6, exam: 'pharm' },
+  { id: 'dent', label: '歯学部', stat: 'int', years: 6, exam: 'dentist' },
 ];
 
 /** 学部と関連する職業分類（求人の内定確率に加点。受験画面の「関連する職業」に表示） */
@@ -32,6 +33,7 @@ export const FACULTY_JOBS = {
   sport: ['スポーツ・レジャー', '教育・保育'],
   med: ['医療・保健'],
   pharm: ['医療・保健', '研究・学術・文化'],
+  dent: ['医療・保健'],
 };
 /** 学部の関連職業の内定確率への加点 */
 export const FACULTY_JOB_BONUS = 6;

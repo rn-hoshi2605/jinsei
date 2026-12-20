@@ -1,6 +1,6 @@
 // オフライン対応。初回読込で全ファイルをキャッシュし、以後は通信がなくても起動できる。
 // PRECACHE と VERSION は tools/build_sw.mjs が生成する。
-const VERSION = '981fb7383512';
+const VERSION = '6c2736d0abbc';
 const PRECACHE = [
   "./",
   "index.html",

@@ -1,6 +1,6 @@
 // G06 家計。金額は万円の整数（円換算）。
 import { SCHOOLS, UNIV_RULES } from '../data/education.js';
-import { incomeCoef, costCoef, partner, scaleIncome, scaleCost } from './state.js';
+import { incomeCoef, costCoef, partner, scaleIncome, scaleCost, addTimeline } from './state.js';
 import { clamp } from './util.js';
 
 export const LIVING_ADULT = 200; // 単身成人の年間生活費（日本・郊外基準、万円）
@@ -128,6 +128,63 @@ export const loanBalance = (state) => state.player.loan?.balance || 0;
 /** 純資産＝貯金−奨学金の残高 */
 export const netWorth = (state) => state.player.savings - loanBalance(state);
 
+/** 通常の年間返還額（借りた額 ÷ 返還年数、切り上げ） */
+export const loanRepayBase = (loan) => loan?.repay || Math.max(1, Math.ceil((loan?.borrowed || 0) / UNIV_RULES.repayYears));
+
+export const LOAN_MODE_LABELS = { normal: '通常返済', reduced: '減額返済', minimal: '減額返済（収入なし）', defer: '返還猶予', done: '完済' };
+
+/**
+ * その年の奨学金の返還（UAT3 022）。在学していない年に呼ぶ。状態は変えない（settleYear と家計の画面で共通）。
+ * 戻り値 { mode, amount, note }。mode: normal / reduced / minimal / defer / null（返すものがない）
+ * - 年収 reducedIncome 以上：通常返済
+ * - 年収 deferIncome 以上 reducedIncome 未満：減額返済（通常 × reducedRate）
+ * - 年収 deferIncome 未満：猶予（累計 maxDeferYears 年まで）。使い切ったあとは減額返済。
+ *   仕事の収入がない年（公的な生活支援・無収入）はさらに少ない額（通常 × minimalRate）にする
+ * - どの場合も残高を超えては返さない
+ */
+export function loanRepayment(state) {
+  const p = state.player;
+  const loan = p.loan;
+  if (!loan || !(loan.balance > 0)) return { mode: null, amount: 0, note: '' };
+  const R = UNIV_RULES;
+  const base = loanRepayBase(loan);
+  const inc = annualIncome(state);
+  const income = inc.support ? 0 : inc.amount;
+  const deferUsed = loan.deferYears || 0;
+  const cap = (x) => Math.min(loan.balance, Math.max(1, Math.ceil(x)));
+  if (income >= scaleIncome(state, R.reducedIncome)) return { mode: 'normal', amount: cap(base), note: '' };
+  if (income >= scaleIncome(state, R.deferIncome)) return { mode: 'reduced', amount: cap(base * R.reducedRate), note: '年収が少ないため' };
+  if (deferUsed < R.maxDeferYears) return { mode: 'defer', amount: 0, note: `猶予${deferUsed + 1}年目（累計${R.maxDeferYears}年まで）` };
+  if (income > 0) return { mode: 'reduced', amount: cap(base * R.reducedRate), note: '猶予の期間を使い切ったため' };
+  return { mode: 'minimal', amount: cap(base * R.minimalRate), note: '猶予の期間を使い切り、仕事の収入がないため' };
+}
+
+/** 奨学金の残高から返す（年末の返還・繰上返済で共通）。完済したら知らせる */
+export function payLoan(state, amount, label, type) {
+  const p = state.player;
+  const amt = Math.min(p.loan?.balance || 0, amount);
+  if (amt <= 0) return 0;
+  applyExtra(state, label, -amt, type);
+  p.loan.balance -= amt;
+  p.loan.repaid = (p.loan.repaid || 0) + amt;
+  if (!p.loan.balance) {
+    p.loan.doneAge = p.age;
+    addTimeline(state, 'loan_done', `奨学金（借りた額${p.loan.borrowed}万円）をすべて返し終えた。`);
+    (state.yearImportant ||= []).push(`奨学金をすべて返し終えました（${p.age}歳）。`);
+  }
+  return amt;
+}
+
+/** 繰上返済で選べる金額（UAT3 022）。残高を超える額は出さず、最後に「残り全額」を置く */
+export function prepayOptions(state) {
+  const p = state.player;
+  const bal = p.loan?.balance || 0;
+  if (bal <= 0) return [];
+  const amounts = UNIV_RULES.prepayAmounts.filter((a) => a < bal);
+  return [...amounts.map((a) => ({ id: String(a), label: `${a}万円を返す`, cost: a })), { id: 'all', label: `残りの${bal}万円をすべて返す`, cost: bal }]
+    .map((o) => ({ ...o, desc: o.id === 'all' ? '奨学金を完済する' : `返したあとの残高 ${bal - o.cost}万円`, disabled: p.savings < o.cost, reason: p.savings < o.cost ? `貯金が足りない（${o.cost}万円必要）` : null }));
+}
+
 /** 行動などで支払った（受け取った）金額をその場で反映し、臨時収支として記録する */
 export function applyExtra(state, label, amount, type = 'once') {
   if (!amount) return;
@@ -170,16 +227,21 @@ export function settleYear(state) {
     const tuition = tuitionShare(state, schoolId);
     if (tuition) applyExtra(state, `学費（${SCHOOLS[schoolId].label}・本人負担）`, -tuition, 'school');
   }
-  // 奨学金の返還：在学していない年に、決まった額を返す。年収が少ない年は猶予（返還を先に延ばす）
+  // 奨学金の返還（UAT3 022）：在学していない年に、年収に応じて通常返済・減額返済・猶予を決める
   if (!schoolId && p.loan?.balance > 0) {
-    if (!p.loan.repay) p.loan.repay = Math.max(1, Math.ceil(p.loan.borrowed / UNIV_RULES.repayYears));
-    if (annualIncome(state).amount < scaleIncome(state, UNIV_RULES.deferIncome)) {
-      notes.push(`収入が少ないため、奨学金の返還を猶予した（残高${p.loan.balance}万円）。`);
+    if (!p.loan.repay) p.loan.repay = loanRepayBase(p.loan);
+    const r = loanRepayment(state);
+    p.loan.lastMode = r.mode;
+    if (r.mode === 'defer') {
+      p.loan.deferYears = (p.loan.deferYears || 0) + 1;
+      notes.push(`収入が少ないため、奨学金の返還を猶予した（${r.note}・残高${p.loan.balance}万円）。`);
     } else {
-      const amt = Math.min(p.loan.balance, p.loan.repay);
-      applyExtra(state, '奨学金の返還', -amt, 'loan_repay');
-      p.loan.balance -= amt;
-      p.loan.repaid = (p.loan.repaid || 0) + amt;
+      const reduced = r.mode !== 'normal';
+      const amt = payLoan(state, r.amount, reduced ? '奨学金の返還（減額返済）' : '奨学金の返還', reduced ? 'loan_reduced' : 'loan_repay');
+      if (reduced) {
+        p.loan.reducedYears = (p.loan.reducedYears || 0) + 1;
+        notes.push(`${r.note}、奨学金を減額して${amt}万円返した（通常は${p.loan.repay}万円・残高${p.loan.balance}万円）。`);
+      }
       if (!p.loan.balance) notes.push('奨学金をすべて返し終えた。');
     }
   }

@@ -120,6 +120,9 @@ export const QUALS = [
     jobs: { cats: ['医療・保健'], titles: ['医学研究者'] }, required: DOCTOR_JOBS, offerBonus: 10, salaryBonus: 0.1, examLabel: '医師国家試験' },
   { id: 'pharm', label: '薬剤師免許', cat: 'med', diff: 3, examFee: 2, schoolFee: 30, minAge: 22, viaCourse: true, req: { course: { major: '薬学部' } },
     jobs: { cats: ['医療・保健'], titles: ['薬学研究者'] }, required: ['薬剤師'], offerBonus: 8, salaryBonus: 0.05, examLabel: '薬剤師国家試験' },
+  // UAT3 024：歯学部（6年制）の卒業の年に歯科医師国家試験を受ける
+  { id: 'dentist', label: '歯科医師免許', cat: 'med', diff: 3, examFee: 2, schoolFee: 30, minAge: 22, viaCourse: true, req: { course: { major: '歯学部' } },
+    jobs: { cats: ['医療・保健'], titles: ['医学研究者'] }, required: ['歯科医師'], offerBonus: 10, salaryBonus: 0.08, examLabel: '歯科医師国家試験' },
 
   // 福祉（v1.0 から。介護福祉の養成課程の修了で取得）
   { id: 'care', label: '介護資格', cat: 'care', diff: 2, courseOnly: true, req: { course: { school: 'care_course' } }, jobs: { cats: ['福祉・介護・心理'], titles: [] }, required: ['介護福祉士'], offerBonus: 5, salaryBonus: 0.03 },

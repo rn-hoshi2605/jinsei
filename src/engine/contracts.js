@@ -51,7 +51,7 @@ function applyHobbyEffects(state, effects, rng) {
     let d = rangeRoll(range, rng);
     if (d > 0) {
       d = diminish(p.stats[k], d);
-      d = Math.max(0, Math.min(d, HOBBY_RULES.statCap - (gained[k] || 0)));
+      d = Math.max(0, Math.min(d, (HOBBY_RULES.statCaps?.[k] ?? HOBBY_RULES.statCap) - (gained[k] || 0)));
       gained[k] = (gained[k] || 0) + d;
     }
     if (!d) continue;
